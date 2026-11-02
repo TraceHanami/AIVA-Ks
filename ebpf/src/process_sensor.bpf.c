@@ -15,6 +15,14 @@ struct {
     __uint(max_entries, 256 * 1024); /* 256KB ring buffer */
 } events SEC(".maps");
 
+/* Kernel-side count for ring-buffer reservations that could not be satisfied. */
+struct {
+    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, __u64);
+} ringbuf_lost SEC(".maps");
+
 /* Optional: allow userspace to filter by pid namespace / cgroup later */
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
@@ -26,8 +34,13 @@ struct {
 static __always_inline struct aiva_event *reserve_event(__u8 type)
 {
     struct aiva_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-    if (!e)
+    if (!e) {
+        __u32 key = 0;
+        __u64 *lost = bpf_map_lookup_elem(&ringbuf_lost, &key);
+        if (lost)
+            __sync_fetch_and_add(lost, 1);
         return NULL;
+    }
 
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     __u32 pid = pid_tgid >> 32;
@@ -112,6 +125,71 @@ int trace_mprotect(struct trace_event_raw_sys_enter *ctx)
     e->length = (__u64)ctx->args[1];
     e->prot_flags = (__u32)ctx->args[2];
 
+    bpf_ringbuf_submit(e, 0);
+    return 0;
+}
+
+/* ---------------- IPv4 connect attempt ----------------
+ * This records the destination requested by sys_enter_connect. It does not
+ * prove that the connection succeeded; userspace receives no return value.
+ */
+struct aiva_sockaddr_in {
+    __u16 family;
+    __u16 port;
+    __u32 addr;
+};
+
+SEC("tracepoint/syscalls/sys_enter_connect")
+int trace_connect(struct trace_event_raw_sys_enter *ctx)
+{
+    const void *user_addr = (const void *)ctx->args[1];
+    struct aiva_sockaddr_in sockaddr = {};
+    if (!user_addr || bpf_probe_read_user(&sockaddr, sizeof(sockaddr), user_addr))
+        return 0;
+    if (sockaddr.family != 2) /* AF_INET; IPv6 is not captured yet. */
+        return 0;
+
+    struct aiva_event *e = reserve_event(EVT_CONNECT);
+    if (!e)
+        return 0;
+    e->daddr = __builtin_bswap32(sockaddr.addr);
+    e->dport = __builtin_bswap16(sockaddr.port);
+    e->protocol = 0; /* connect sockaddr does not identify the socket protocol. */
+    bpf_ringbuf_submit(e, 0);
+    return 0;
+}
+
+/* ---------------- file open/unlink and write volume ---------------- */
+SEC("tracepoint/syscalls/sys_enter_openat")
+int trace_openat(struct trace_event_raw_sys_enter *ctx)
+{
+    struct aiva_event *e = reserve_event(EVT_OPEN);
+    if (!e)
+        return 0;
+    bpf_probe_read_user_str(&e->filename, sizeof(e->filename), (const char *)ctx->args[1]);
+    e->prot_flags = (__u32)ctx->args[2];
+    bpf_ringbuf_submit(e, 0);
+    return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_unlinkat")
+int trace_unlinkat(struct trace_event_raw_sys_enter *ctx)
+{
+    struct aiva_event *e = reserve_event(EVT_UNLINK);
+    if (!e)
+        return 0;
+    bpf_probe_read_user_str(&e->filename, sizeof(e->filename), (const char *)ctx->args[1]);
+    bpf_ringbuf_submit(e, 0);
+    return 0;
+}
+
+SEC("tracepoint/syscalls/sys_enter_write")
+int trace_write(struct trace_event_raw_sys_enter *ctx)
+{
+    struct aiva_event *e = reserve_event(EVT_WRITE);
+    if (!e)
+        return 0;
+    e->length = (__u64)ctx->args[2];
     bpf_ringbuf_submit(e, 0);
     return 0;
 }

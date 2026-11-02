@@ -1,16 +1,21 @@
-version: "3.9"
-
 services:
   postgres:
     image: timescale/timescaledb:latest-pg15
     environment:
-      POSTGRES_USER: aiva
-      POSTGRES_PASSWORD: aiva
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: aivaks
-    ports: ["5432:5432"]
+      AIVA_APP_DB_USER: ${AIVA_APP_DB_USER:?Set AIVA_APP_DB_USER in .env}
+      AIVA_APP_DB_PASSWORD: ${AIVA_APP_DB_PASSWORD:?Set AIVA_APP_DB_PASSWORD in .env}
+    ports: ["127.0.0.1:${AIVA_PG_PORT:-5432}:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ../database/schema:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   zookeeper:
     image: confluentinc/cp-zookeeper:7.6.0
@@ -24,28 +29,95 @@ services:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:29092
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-    ports: ["29092:29092"]
+    ports: ["127.0.0.1:29092:29092"]
 
   neo4j:
     image: neo4j:5.23
     environment:
-      NEO4J_AUTH: neo4j/aivapassword
-    ports: ["7474:7474", "7687:7687"]
+      NEO4J_AUTH: ${NEO4J_AUTH:?Set NEO4J_AUTH in .env}
+    ports: ["127.0.0.1:7474:7474", "127.0.0.1:7687:7687"]
     volumes:
       - neo4jdata:/data
 
+  db-migrate:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      AIVA_MIGRATION_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/aivaks
+      AIVA_APP_DB_USER: ${AIVA_APP_DB_USER:?Set AIVA_APP_DB_USER in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
+
   backend:
     build:
-      context: ../backend
+      context: ..
+      dockerfile: Dockerfile
     environment:
-      AIVA_DATABASE_URL: postgresql+asyncpg://aiva:aiva@postgres:5432/aivaks
-      AIVA_JWT_SECRET: dev-only-secret-change-me
-    depends_on: [postgres, kafka]
-    ports: ["8000:8000"]
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+      AIVA_DATABASE_URL: postgresql+asyncpg://${AIVA_APP_DB_USER:?Set AIVA_APP_DB_USER in .env}:${AIVA_APP_DB_PASSWORD:?Set AIVA_APP_DB_PASSWORD in .env}@postgres:5432/aivaks
+      AIVA_APP_DB_USER: ${AIVA_APP_DB_USER:?Set AIVA_APP_DB_USER in .env}
+      AIVA_JWT_SECRET: ${AIVA_JWT_SECRET:?Set AIVA_JWT_SECRET in .env}
+      AIVA_AUTH_USERS_JSON: ${AIVA_AUTH_USERS_JSON:-[]}
+      AIVA_CORS_ORIGINS: ${AIVA_CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      CHRONOS_ENV: ${CHRONOS_ENV:-development}
+      AIVA_EXECUTOR_SOCKET: /run/aiva-executor/executor.sock
+      AIVA_API_IDENTITY_FILE: /run/aiva-executor/api.identity.json
+      AIVA_EXECUTOR_API_UID: "10000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+      executor-socket-init:
+        condition: service_completed_successfully
+      db-migrate:
+        condition: service_completed_successfully
+    ports: ["127.0.0.1:8000:8000"]
+    user: "10000:10000"
+    group_add: ["10001"]
+    cap_drop: [ALL]
+    pid: host
+    volumes:
+      - executor-socket:/run/aiva-executor
+    command: ["uvicorn", "chronos.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+
+  response-executor:
+    profiles: ["response-executor"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      AIVA_DATABASE_URL: postgresql+asyncpg://${AIVA_APP_DB_USER:?Set AIVA_APP_DB_USER in .env}:${AIVA_APP_DB_PASSWORD:?Set AIVA_APP_DB_PASSWORD in .env}@postgres:5432/aivaks
+      AIVA_EXECUTOR_SOCKET: /run/aiva-executor/executor.sock
+      AIVA_API_IDENTITY_FILE: /run/aiva-executor/api.identity.json
+      AIVA_EXECUTOR_API_UID: "10000"
+      AIVA_RESPONSE_DRY_RUN: ${AIVA_RESPONSE_DRY_RUN:-true}
+      CHRONOS_ENV: ${CHRONOS_ENV:-development}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      executor-socket-init:
+        condition: service_completed_successfully
+    user: "10001:10001"
+    cap_drop: [ALL]
+    cap_add: [KILL, SYS_PTRACE]
+    pid: host
+    volumes:
+      - executor-socket:/run/aiva-executor
+    command: ["python", "-m", "chronos.response.executor_daemon"]
+
+  executor-socket-init:
+    image: alpine:3.20
+    user: "0:0"
+    volumes:
+      - executor-socket:/run/aiva-executor
+    command: ["sh", "-c", "chown 10001:10001 /run/aiva-executor && chmod 2770 /run/aiva-executor"]
 
   feature-extraction:
     build:
@@ -58,9 +130,50 @@ services:
   frontend:
     build:
       context: ../frontend
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     depends_on: [backend]
+
+  kafka-smoke-api:
+    profiles: ["kafka-smoke"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      COLLECTOR_MODE: kafka
+      AIVA_COLLECTOR_ENABLED: "true"
+      AIVA_KAFKA_BROKERS: kafka:9092
+      AIVA_KAFKA_TOPIC: raw.events
+      AIVA_KAFKA_METRICS_TOPIC: ${AIVA_KAFKA_METRICS_TOPIC:-collector.metrics}
+      AIVA_KAFKA_GROUP_ID: aiva-kafka-smoke
+      AIVA_RESPONSE_DRY_RUN: "true"
+      AIVA_JWT_SECRET: ${AIVA_JWT_SECRET:?Set AIVA_JWT_SECRET in .env}
+      AIVA_AUTH_USERS_JSON: ${AIVA_AUTH_USERS_JSON:-[]}
+      AIVA_CORS_ORIGINS: ${AIVA_CORS_ORIGINS:-http://localhost:3000}
+      CHRONOS_ENV: ${CHRONOS_ENV:-development}
+    depends_on: [kafka]
+    ports: ["127.0.0.1:8001:8000"]
+
+  integration-runner:
+    profiles: ["integration"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        AIVA_INSTALL_DEV: "true"
+    environment:
+      AIVA_TEST_DATABASE_URL: postgresql+asyncpg://${AIVA_APP_DB_USER:?Set AIVA_APP_DB_USER in .env}:${AIVA_APP_DB_PASSWORD:?Set AIVA_APP_DB_PASSWORD in .env}@postgres:5432/aivaks
+      AIVA_JWT_SECRET: integration-only-secret-with-at-least-32-characters
+      AIVA_CORS_ORIGINS: http://localhost:3000
+      AIVA_COLLECTOR_ENABLED: "false"
+      CHRONOS_ENV: test
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
+    command: ["pytest", "-q"]
 
 volumes:
   pgdata:
   neo4jdata:
+  executor-socket:

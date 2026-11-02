@@ -1,0 +1,2 @@
+{"event_id":"benign-backup-1","time":"2026-10-20T12:00:00Z","host_id":"eval","pid":300,"tid":300,"ppid":1,"uid":0,"comm":"rsync","syscall":"execve","category":"process","args":{"filename":"/usr/bin/rsync"}}
+{"event_id":"benign-backup-2","time":"2026-10-20T12:00:10Z","host_id":"eval","pid":300,"tid":300,"ppid":1,"uid":0,"comm":"rsync","syscall":"connect","category":"network","args":{"daddr":"192.0.2.20","dport":873}}

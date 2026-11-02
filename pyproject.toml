@@ -11,7 +11,7 @@ requires-python = ">=3.9"
 authors = [
     { name = "AIVA-KS Core Team" }
 ]
-license = { text = "MIT" }
+license = "MIT"
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Information Technology",
@@ -27,6 +27,7 @@ dependencies = [
     "networkx>=3.0",
     "scikit-learn>=1.3.0",
     "pydantic>=2.9.0",
+    "psutil>=5.9.0",
 ]
 
 [project.optional-dependencies]
@@ -35,6 +36,7 @@ dev = [
     "pytest-cov>=4.1.0",
     "ruff>=0.4.0",
     "mypy>=1.10.0",
+    "httpx>=0.28.1",
 ]
 backend = [
     "fastapi>=0.115.0",
@@ -43,12 +45,22 @@ backend = [
     "pyjwt>=2.9.0",
     "python-multipart>=0.0.9",
     "argon2-cffi>=23.1.0",
+    "kafka-python>=2.0.2",
+    "jsonschema>=4.22.0",
+    "PyYAML>=6.0",
+    "sqlalchemy[asyncio]>=2.0.35",
+    "asyncpg>=0.30.0",
+    "alembic>=1.14.0",
 ]
+
+[project.scripts]
+chronos = "chronos.cli.main:main"
 
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+pythonpath = ["."]
 addopts = "-v --strict-markers"
 
 [tool.ruff]
@@ -58,3 +70,7 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "UP", "N"]
 ignore = ["E501"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["chronos*", "ai*", "backend*", "response-engine*"]

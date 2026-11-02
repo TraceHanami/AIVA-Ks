@@ -1,0 +1,1 @@
+{"event_id":"attack-script-1","time":"2026-10-20T15:00:00Z","host_id":"eval","pid":560,"tid":560,"ppid":1,"uid":1000,"comm":"python3","syscall":"execve","category":"process","args":{"filename":"/usr/bin/python3"}}

@@ -55,3 +55,7 @@ frontend/build/
 scratch/
 .env
 .env.local
+ebpf/include/vmlinux.h
+bin/aiva-collector
+ebpf/userspace/processsensor_bpf*.go
+ebpf/userspace/processsensor_bpf*.o

@@ -2,23 +2,44 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "AIVA-KS Raw Event",
   "type": "object",
-  "required": ["time", "host_id", "pid", "syscall", "category"],
+  "required": ["event_id", "time", "host_id", "pid", "syscall", "category", "args"],
   "properties": {
-    "time": { "type": "string", "format": "date-time" },
-    "host_id": { "type": "string" },
-    "pid": { "type": "integer" },
-    "tid": { "type": "integer" },
-    "ppid": { "type": "integer" },
-    "uid": { "type": "integer" },
-    "comm": { "type": "string" },
+    "event_id": { "type": "string", "minLength": 1, "description": "SHA-256 event identity stable across Kafka replays." },
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Userspace collector receive time; BPF timestamps are monotonic, not UTC."
+    },
+    "host_id": { "type": "string", "minLength": 1 },
+    "pid": { "type": "integer", "minimum": 0 },
+    "tid": { "type": "integer", "minimum": 0 },
+    "ppid": { "type": "integer", "minimum": 0 },
+    "uid": { "type": "integer", "minimum": 0 },
+    "comm": { "type": "string", "description": "Untrusted process name from host telemetry." },
+    "signature": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
     "syscall": {
       "type": "string",
-      "enum": ["execve", "fork", "clone", "open", "read", "write", "unlink",
+      "enum": ["execve", "fork", "clone", "open", "openat", "read", "write", "unlink", "unlinkat",
                "connect", "accept", "ptrace", "mprotect", "mmap", "socket",
                "bind", "listen"]
     },
     "category": { "type": "string", "enum": ["process", "file", "network", "memory"] },
-    "args": { "type": "object" },
-    "return_code": { "type": "integer" }
+    "args": {
+      "type": "object",
+      "description": "Syscall-specific, untrusted values. Consumers must validate before use.",
+      "properties": {
+        "filename": { "type": "string" },
+        "saddr": { "type": "string" },
+        "daddr": { "type": "string" },
+        "sport": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "dport": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "addr": { "type": "integer", "minimum": 0 },
+        "length": { "type": "integer", "minimum": 0 },
+        "prot_flags": { "type": "integer", "minimum": 0 },
+        "ptrace_request": { "type": "integer", "minimum": 0 },
+        "target_pid": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": true
+    }
   }
 }

@@ -1,0 +1,1 @@
+{"event_id":"attack-ptrace-1","time":"2026-10-20T14:00:00Z","host_id":"eval","pid":500,"tid":500,"ppid":1,"uid":1000,"comm":"sample","syscall":"ptrace","category":"process","args":{"target_pid":501,"ptrace_request":6}}

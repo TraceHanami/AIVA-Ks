@@ -1,0 +1,2 @@
+{"event_id":"benign-admin-1","time":"2026-10-20T13:00:00Z","host_id":"eval","pid":400,"tid":400,"ppid":1,"uid":1000,"comm":"ssh","syscall":"execve","category":"process","args":{"filename":"/usr/bin/ssh"}}
+{"event_id":"benign-admin-2","time":"2026-10-20T13:00:05Z","host_id":"eval","pid":400,"tid":400,"ppid":1,"uid":1000,"comm":"ssh","syscall":"connect","category":"network","args":{"daddr":"192.0.2.1","dport":22}}

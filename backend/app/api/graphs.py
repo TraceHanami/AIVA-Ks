@@ -9,6 +9,8 @@ from app.core.security import require_role
 from app.db.session import get_session
 from app.models.orm import AttackGraph
 from app.schemas.schemas import AttackGraphOut
+from chronos.api.tickets import ticket_registry
+from chronos.config.settings import get_settings
 
 router = APIRouter()
 
@@ -36,10 +38,19 @@ async def get_graph(
 async def live_graph_updates(websocket: WebSocket, host_id: str):
     """
     Streams incremental graph deltas (new nodes/edges + risk updates) to the
-    dashboard as the graph engine ingests events for this host. Backed by a
-    Kafka consumer on `graph.updates` filtered by host_id partition key —
-    shown here as a bridging task; wire the real Kafka consumer in prod.
+    dashboard as the graph engine ingests events for this host. This is still a
+    heartbeat prototype; authentication uses an origin-bound one-use ticket.
     """
+    origin = websocket.headers.get("origin", "")
+    if origin not in websocket.app.state.settings.CORS_ORIGINS:
+        await websocket.close(code=4403)
+        return
+    ticket_value = websocket.query_params.get("ticket", "")
+    store = getattr(websocket.app.state, "store", None)
+    ticket = await store.consume_ws_ticket(ticket_value, origin) if store else ticket_registry.consume(ticket_value, origin)
+    if ticket is None:
+        await websocket.close(code=4401)
+        return
     await websocket.accept()
     try:
         while True:
