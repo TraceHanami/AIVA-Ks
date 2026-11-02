@@ -1,47 +1,30 @@
-"""
-JWT-based auth with role-based access control.
+"""Compatibility dependencies backed by the shared Chronos JWT verifier."""
+from __future__ import annotations
 
-Roles: viewer < analyst < admin
-- viewer:  read-only dashboard access
-- analyst: triage alerts, run replay, use copilot
-- admin:   manage response policies, user management
-"""
-import os
-from dataclasses import dataclass
-
-import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-SECRET_KEY = os.environ["AIVA_JWT_SECRET"]  # fail fast if unset — no insecure default
-ALGORITHM = "HS256"
+from chronos.api.security import ROLE_ORDER, Principal, decode_access_token
 
-ROLE_RANK = {"viewer": 0, "analyst": 1, "admin": 2}
-
-security_scheme = HTTPBearer()
+ROLE_RANK = ROLE_ORDER
+security_scheme = HTTPBearer(auto_error=False)
 
 
-@dataclass
-class CurrentUser:
-    username: str
-    role: str
-
-
-def decode_token(token: str) -> CurrentUser:
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-    return CurrentUser(username=payload["sub"], role=payload.get("role", "viewer"))
+def decode_token(token: str) -> Principal:
+    return decode_access_token(token)
 
 
 def require_role(min_role: str):
+    minimum = "read_only" if min_role == "viewer" else min_role
+
     async def dependency(
-        creds: HTTPAuthorizationCredentials = Depends(security_scheme),
-    ) -> CurrentUser:
-        user = decode_token(creds.credentials)
-        if ROLE_RANK.get(user.role, -1) < ROLE_RANK[min_role]:
+        creds: HTTPAuthorizationCredentials | None = Depends(security_scheme),
+    ) -> Principal:
+        if creds is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Bearer authentication required")
+        principal = decode_token(creds.credentials)
+        if ROLE_RANK.get(principal.role, -1) < ROLE_RANK[minimum]:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role")
-        return user
+        return principal
 
     return dependency

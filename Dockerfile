@@ -16,7 +16,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy packaging configuration and install dependencies
 COPY pyproject.toml README.md ./
-RUN pip install --no-cache-dir -e .[backend]
+ARG AIVA_INSTALL_DEV=false
+RUN pip install --no-cache-dir -e '.[backend]'
+RUN if [ "$AIVA_INSTALL_DEV" = "true" ]; then \
+      pip install --no-cache-dir 'pytest>=8.0.0'; \
+    fi
 
 # Copy project source modules
 COPY chronos ./chronos
@@ -24,11 +28,15 @@ COPY ai ./ai
 COPY backend ./backend
 COPY response-engine ./response-engine
 COPY tests ./tests
+COPY streaming ./streaming
+COPY migrations ./migrations
+COPY alembic.ini ./alembic.ini
+COPY scripts ./scripts
 
 ENV PYTHONPATH="/app:/app/response-engine"
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8000/api/health || exit 1
+    CMD curl -f http://localhost:8000/livez || exit 1
 
 CMD ["uvicorn", "chronos.api.app:app", "--host", "0.0.0.0", "--port", "8000"]

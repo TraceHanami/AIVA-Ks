@@ -1,0 +1,1 @@
+{"event_id":"attack-transfer-1","time":"2026-10-20T14:50:00Z","host_id":"eval","pid":550,"tid":550,"ppid":1,"uid":1000,"comm":"curl","syscall":"connect","category":"network","args":{"daddr":"203.0.113.10","dport":443}}

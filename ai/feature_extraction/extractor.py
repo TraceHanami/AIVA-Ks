@@ -13,8 +13,8 @@ import math
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-
-from kafka import KafkaConsumer, KafkaProducer
+from chronos.sensors.event_identity import stable_event_id
+from chronos.sensors.event_dedup import EventDeduplicator
 
 WINDOW_SECONDS = 60
 
@@ -40,6 +40,7 @@ class ProcessWindow:
 class FeatureExtractor:
     def __init__(self):
         self.windows: dict[tuple[str, int], ProcessWindow] = defaultdict(ProcessWindow)
+        self.processed_event_ids = EventDeduplicator()
 
     # ---------- individual feature computations ----------
 
@@ -85,11 +86,17 @@ class FeatureExtractor:
         """
         if event["syscall"] != "mprotect":
             return False
-        return event.get("args", {}).get("prot_flags") == 7
+        return event.get("args", {}).get("prot_flags") in (7, "7")
 
     # ---------- main event handling ----------
 
     def process_event(self, event: dict) -> dict:
+        event_id = stable_event_id(event)
+        event = dict(event)
+        event["event_id"] = event_id
+        previous = self.processed_event_ids.get(event_id)
+        if previous is not None:
+            return dict(previous)
         key = (event["host_id"], event["pid"])
         w = self.windows[key]
         now = time.time()
@@ -114,6 +121,7 @@ class FeatureExtractor:
 
         enriched = dict(event)
         enriched["features"] = features
+        self.processed_event_ids.remember(event_id, dict(enriched))
         return enriched
 
     def parent_child_lineage(self, event: dict, process_index: dict) -> list[str]:
@@ -134,6 +142,10 @@ class FeatureExtractor:
 
 
 def main():
+    # Kafka is only needed for the standalone stream processor. Keeping these
+    # imports local lets the API reuse FeatureExtractor without Kafka installed.
+    from kafka import KafkaConsumer, KafkaProducer
+
     consumer = KafkaConsumer(
         "raw.events",
         bootstrap_servers="localhost:9092",

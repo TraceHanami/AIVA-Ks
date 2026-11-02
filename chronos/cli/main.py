@@ -11,19 +11,39 @@ import json
 import os
 import sys
 import urllib.request
-from chronos.config.settings import settings
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+from chronos.config.settings import get_settings
+from chronos.api.security import issue_access_token
+
+
+def _get_auth_token() -> str:
+    token = os.environ.get("AIVA_API_TOKEN")
+    if token:
+        return token
+    try:
+        return issue_access_token("cli_admin", "admin")
+    except Exception:
+        return ""
 
 
 def query_api(endpoint: str, method: str = "GET", data: dict | None = None):
-    url = f"{settings.API_BASE_URL}{endpoint}"
+    url = f"{get_settings().API_BASE_URL}{endpoint}"
     req_data = json.dumps(data).encode("utf-8") if data else None
     headers = {"Content-Type": "application/json"} if data else {}
+    token = _get_auth_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, data=req_data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except Exception as e:
-        print(f"[!] Error connecting to CHRONOS Daemon at {settings.API_BASE_URL}: {e}")
+        print(f"[!] Error connecting to CHRONOS Daemon at {get_settings().API_BASE_URL}: {e}")
         sys.exit(1)
 
 

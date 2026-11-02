@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, type FormEvent } from 'react'
+import { TelemetryText } from './TelemetryText.mjs'
 
 import {
   ReactFlow,
@@ -32,7 +33,6 @@ import {
   FileCode,
   HardDrive,
   Radio,
-  Lock,
   Eye,
   Sparkles,
   Activity,
@@ -73,6 +73,7 @@ interface Action {
   target: Record<string, any>
   mode: string
   requires_approval: boolean
+  supported: boolean
   status: string
   created_at: string
 }
@@ -117,6 +118,7 @@ interface DashboardData {
   }
   response_actions: Action[]
   audit_log: AuditEntry[]
+  audit_integrity_valid: boolean
   stats: {
     node_count: number
     edge_count: number
@@ -131,6 +133,23 @@ interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   timestamp: string
+}
+
+interface AuthSession {
+  username: string
+  role: 'read_only' | 'analyst' | 'admin'
+}
+
+let bearerToken = ''
+
+function setBearerToken(token: string) {
+  bearerToken = token
+}
+
+function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+  const headers = new Headers(init.headers)
+  if (bearerToken) headers.set('Authorization', `Bearer ${bearerToken}`)
+  return fetch(input, { ...init, headers })
 }
 
 // --- Custom ReactFlow Node for Enterprise SOC ---
@@ -197,6 +216,11 @@ const SOCNodeComponent = ({ data }: { data: GraphNodeData }) => {
 const nodeTypes = { socNode: SOCNodeComponent }
 
 export default function App() {
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null)
+  const [loginUsername, setLoginUsername] = useState('')
+  const [loginPassword, setLoginPassword] = useState('')
+  const [loginError, setLoginError] = useState('')
+  const [loginBusy, setLoginBusy] = useState(false)
   const [activeTab, setActiveTab] = useState<
     'overview' | 'investigations' | 'timeline' | 'graph' | 'mitre' | 'ai_analyst' | 'response_center' | 'cases' | 'settings'
   >('overview')
@@ -219,10 +243,43 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
   const [chatInput, setChatInput] = useState('')
   const [chatLoading, setChatLoading] = useState(false)
+  const [responseError, setResponseError] = useState('')
+
+  const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setLoginBusy(true)
+    setLoginError('')
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: loginUsername, password: loginPassword }),
+      })
+      if (!response.ok) throw new Error('Invalid username or password.')
+      const result = await response.json()
+      setBearerToken(result.access_token)
+      setAuthSession({ username: loginUsername, role: result.role })
+      setLoginPassword('')
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : 'Login failed.')
+    } finally {
+      setLoginBusy(false)
+    }
+  }
+
+  const handleLogout = () => {
+    setBearerToken('')
+    setAuthSession(null)
+    setData(null)
+    setCasesList([])
+    setThreatIntelFeed([])
+    setLoading(true)
+  }
 
   const fetchDashboard = useCallback(async () => {
+    if (!authSession) return
     try {
-      const res = await fetch(`/api/dashboard/summary?host=${hostMode}`)
+      const res = await apiFetch(`/api/dashboard/summary?host=${hostMode}`)
       if (res.ok) {
         const json: DashboardData = await res.json()
         setData(json)
@@ -273,11 +330,12 @@ export default function App() {
     } finally {
       setLoading(false)
     }
-  }, [hostMode, selectedNode?.id, setNodes, setEdges])
+  }, [authSession, hostMode, selectedNode?.id, setNodes, setEdges])
 
   const fetchChatHistory = useCallback(async () => {
+    if (!authSession) return
     try {
-      const res = await fetch(`/api/copilot/history?host=${hostMode}`)
+      const res = await apiFetch(`/api/copilot/history?host=${hostMode}`)
       if (res.ok) {
         const json = await res.json()
         setChatMessages(json.history || [])
@@ -285,16 +343,17 @@ export default function App() {
     } catch (e) {
       console.error('Error fetching copilot history:', e)
     }
-  }, [hostMode])
+  }, [authSession, hostMode])
 
   const fetchCasesAndIntel = useCallback(async () => {
+    if (!authSession) return
     try {
-      const resCases = await fetch('/api/cases')
+      const resCases = await apiFetch('/api/cases')
       if (resCases.ok) {
         const json = await resCases.json()
         setCasesList(json.cases || [])
       }
-      const resIntel = await fetch('/api/threat_intel/feed')
+      const resIntel = await apiFetch('/api/threat_intel/feed')
       if (resIntel.ok) {
         const json = await resIntel.json()
         setThreatIntelFeed(json.indicators || [])
@@ -302,15 +361,19 @@ export default function App() {
     } catch (e) {
       console.error('Error fetching cases or threat intel:', e)
     }
-  }, [])
+  }, [authSession])
 
   useEffect(() => {
+    if (!authSession) {
+      setLoading(false)
+      return
+    }
     fetchDashboard()
     fetchChatHistory()
     fetchCasesAndIntel()
     const interval = setInterval(fetchDashboard, 1000)
     return () => clearInterval(interval)
-  }, [fetchDashboard, fetchChatHistory, fetchCasesAndIntel])
+  }, [authSession, fetchDashboard, fetchChatHistory, fetchCasesAndIntel])
 
   const onNodeClick = (_: any, node: Node) => {
     const rawNode = data?.graph.nodes.find((n) => n.id === node.id)
@@ -330,14 +393,20 @@ export default function App() {
 
   const handleApproveAction = async (actionId: string, approved: boolean) => {
     try {
-      await fetch(`/api/actions/approve?host=${hostMode}`, {
+      setResponseError('')
+      const route = approved ? 'approve' : 'reject'
+      const response = await apiFetch(`/api/actions/${encodeURIComponent(actionId)}/${route}?host=${hostMode}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action_id: actionId, approver: 'Lead_SOC_Analyst', approved }),
+        body: JSON.stringify({}),
       })
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}))
+        throw new Error(body.detail?.message || `Decision failed (${response.status})`)
+      }
       await fetchDashboard()
     } catch (e) {
-      console.error('Failed to submit approval:', e)
+      setResponseError(e instanceof Error ? e.message : 'Failed to submit decision.')
     }
   }
 
@@ -351,7 +420,7 @@ export default function App() {
       target_port: 8443,
       anomaly_score: 0.96,
     }
-    await fetch(`/api/events/ingest?host=${hostMode}`, {
+    await apiFetch(`/api/events/ingest?host=${hostMode}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(event),
@@ -373,7 +442,7 @@ export default function App() {
     ])
 
     try {
-      const res = await fetch(`/api/copilot/chat?host=${hostMode}`, {
+      const res = await apiFetch(`/api/copilot/chat?host=${hostMode}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: textToSend }),
@@ -411,6 +480,28 @@ export default function App() {
       return matchText && matchRisk
     })
   }, [data, timelineFilter, minRiskFilter])
+
+  if (!authSession) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#0b0e14] p-6 text-slate-200">
+        <form onSubmit={handleLogin} className="w-full max-w-sm space-y-4 rounded-xl border border-slate-700 bg-[#121620] p-6">
+          <h1 className="text-lg font-bold text-white">AIVA-KS sign in</h1>
+          <label className="block space-y-1 text-sm text-slate-300">
+            Username
+            <input autoComplete="username" required value={loginUsername} onChange={(event) => setLoginUsername(event.target.value)} className="w-full rounded border border-slate-700 bg-[#0b0e14] px-3 py-2" />
+          </label>
+          <label className="block space-y-1 text-sm text-slate-300">
+            Password
+            <input autoComplete="current-password" type="password" required value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} className="w-full rounded border border-slate-700 bg-[#0b0e14] px-3 py-2" />
+          </label>
+          {loginError && <p role="alert" className="text-sm text-red-400">{loginError}</p>}
+          <button disabled={loginBusy} className="w-full rounded bg-indigo-600 px-3 py-2 font-semibold text-white disabled:opacity-50">
+            {loginBusy ? 'Signing in…' : 'Sign in'}
+          </button>
+        </form>
+      </main>
+    )
+  }
 
   if (loading && !data) {
     return (
@@ -518,9 +609,10 @@ export default function App() {
             SA
           </div>
           <div className="flex flex-col truncate">
-            <span className="font-semibold text-slate-200 truncate">Lead SOC Analyst</span>
-            <span className="text-[10px] font-mono text-slate-400 truncate">{data?.host_id}</span>
+            <span className="font-semibold text-slate-200 truncate">{authSession.username}</span>
+            <span className="text-[10px] font-mono text-slate-400 truncate">{authSession.role}</span>
           </div>
+          <button onClick={handleLogout} className="ml-auto text-slate-400 hover:text-white">Sign out</button>
         </div>
       </aside>
 
@@ -794,7 +886,7 @@ export default function App() {
                   <div>
                     <span className="text-slate-400 block mb-1">Raw Telemetry Attributes</span>
                     <pre className="p-3 bg-[#0b0e14] rounded-lg border border-[#1e2638] text-[11px] text-slate-300 overflow-x-auto max-h-48">
-                      {JSON.stringify(selectedNode.metadata, null, 2)}
+                      <TelemetryText>{JSON.stringify(selectedNode.metadata, null, 2)}</TelemetryText>
                     </pre>
                   </div>
                 </div>
@@ -973,22 +1065,13 @@ export default function App() {
                 <ShieldAlert className="h-4 w-4 text-red-400" />
                 Response & Containment Center
               </h2>
-              <p className="text-xs text-slate-400">Policy-governed remediation actions with human-in-the-loop authorization.</p>
-            </div>
-
-            {/* Quick Action Buttons */}
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3 font-mono text-xs">
-              {['Kill Process', 'Block IP', 'Quarantine File', 'Disable Persistence', 'Isolate Host'].map((act) => (
-                <button key={act} className="p-3 bg-[#121620] hover:bg-red-950/40 border border-[#1e2638] hover:border-red-800 rounded-xl text-slate-200 font-bold transition flex items-center justify-center gap-2 cursor-pointer">
-                  <Lock className="h-3.5 w-3.5 text-red-400" />
-                  [{act}]
-                </button>
-              ))}
+              <p className="text-xs text-slate-400">Approvals are attributed to your signed-in account. Host actions are simulated by default.</p>
             </div>
 
             {/* Pending Approvals */}
             <div className="bg-[#121620] border border-[#1e2638] rounded-xl p-5 space-y-3 font-mono">
               <h3 className="text-xs uppercase font-bold text-amber-400 mb-2">Pending Human Authorization Queue</h3>
+              {responseError && <p role="alert" className="text-xs text-red-400">{responseError}</p>}
               {data?.response_actions
                 .filter((a) => a.status === 'pending_approval')
                 .map((act) => (
@@ -997,16 +1080,44 @@ export default function App() {
                       <span className="font-bold text-white">{act.action_type}</span>
                       <p className="text-slate-400 text-[11px]">Policy: {act.policy_name}</p>
                     </div>
-                    <div className="flex gap-2">
-                      <button onClick={() => handleApproveAction(act.action_id, true)} className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-xs cursor-pointer">
-                        Approve
-                      </button>
-                      <button onClick={() => handleApproveAction(act.action_id, false)} className="px-3 py-1 bg-slate-800 hover:bg-red-950 text-slate-300 rounded font-bold text-xs cursor-pointer">
-                        Reject
-                      </button>
-                    </div>
+                    {authSession.role !== 'read_only' ? (
+                      <div className="flex gap-2">
+                        <button onClick={() => handleApproveAction(act.action_id, true)} className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-xs cursor-pointer">
+                          Approve
+                        </button>
+                        <button onClick={() => handleApproveAction(act.action_id, false)} className="px-3 py-1 bg-slate-800 hover:bg-red-950 text-slate-300 rounded font-bold text-xs cursor-pointer">
+                          Reject
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-slate-500">Read-only</span>
+                    )}
                   </div>
                 ))}
+              {(!data?.response_actions || data.response_actions.every((a) => a.status !== 'pending_approval')) && (
+                <p className="text-xs text-slate-500">No actions are awaiting approval.</p>
+              )}
+              {data?.response_actions.filter((action) => action.status === 'unsupported').map((action) => (
+                <div key={action.action_id} className="rounded border border-slate-700 bg-[#0b0e14] p-3 text-xs text-slate-400">
+                  <span className="font-bold text-amber-300">Unsupported</span> · {action.action_type} · {action.policy_name}
+                </div>
+              ))}
+            </div>
+
+            <div className="bg-[#121620] border border-[#1e2638] rounded-xl p-5 space-y-3 font-mono">
+              <h3 className="text-xs uppercase font-bold text-cyan-400 mb-2">Recent Response Audit · Integrity {data?.audit_integrity_valid ? 'verified' : 'failed'}</h3>
+              {(data?.audit_log || []).slice(-10).reverse().map((entry) => (
+                <div key={entry.id} className="border-b border-[#1e2638] pb-2 text-xs">
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-200">{entry.action_type} · {entry.status === 'SIMULATED' ? 'SIMULATED (dry-run)' : entry.status}</span>
+                    <span className="text-slate-500">{entry.timestamp}</span>
+                  </div>
+                  <p className="text-slate-400">{entry.actor} · {entry.details}</p>
+                </div>
+              ))}
+              {(!data?.audit_log || data.audit_log.length === 0) && (
+                <p className="text-xs text-slate-500">No response decisions recorded.</p>
+              )}
             </div>
           </div>
         )}

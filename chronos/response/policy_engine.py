@@ -45,6 +45,13 @@ DEFAULT_POLICIES: list[Policy] = [
            ActionType.ALERT_ONLY, ResponseMode.AUTO),
 ]
 
+# Keep this capability list aligned with ResponseExecutor._perform_os_action.
+EXECUTABLE_ACTIONS = {
+    ActionType.ISOLATE_PROCESS,
+    ActionType.QUARANTINE_FILE,
+    ActionType.ALERT_ONLY,
+}
+
 
 @dataclass
 class ResponseAction:
@@ -78,7 +85,10 @@ class PolicyEngine:
             if confidence < policy.min_confidence or overall_risk < policy.min_risk:
                 continue
 
-            status = "pending" if policy.mode == ResponseMode.AUTO else "awaiting_approval"
+            if policy.action not in EXECUTABLE_ACTIONS:
+                status = "unsupported"
+            else:
+                status = "pending" if policy.mode == ResponseMode.AUTO else "awaiting_approval"
             actions.append(ResponseAction(
                 response_id=str(uuid.uuid4()),
                 action_type=policy.action,

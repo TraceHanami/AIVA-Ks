@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Optional
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from chronos.api.state import manager
+from chronos.response.audit import verify_audit_chain
 from chronos.research.explainability.evidence import EvidenceExtractor
 from chronos.research.explainability.narrator import AttackNarrativeGenerator, TemplateNarrator
 from chronos.research.threat_heatmap import ThreatHeatmapEngine
@@ -29,7 +30,7 @@ class EventIngest(BaseModel):
 
 
 @router.get("/health")
-async def health(host: Optional[str] = "live"):
+async def health(request: Request, host: Optional[str] = "live"):
     st = manager.get_state(host)
     return {
         "status": "ok",
@@ -38,6 +39,8 @@ async def health(host: Optional[str] = "live"):
         "live_host": manager.live_host_id,
         "test_host": manager.test_host_id,
         "nodes": len(st.graph.g.nodes),
+        "collector_mode": request.app.state.settings.COLLECTOR_MODE,
+        "pipeline_metrics": manager.pipeline_metrics.snapshot(),
     }
 
 
@@ -49,8 +52,9 @@ async def reset_demo(host: Optional[str] = "test"):
 
 
 @router.get("/dashboard/summary")
-async def get_dashboard_summary(host: Optional[str] = "live"):
+async def get_dashboard_summary(request: Request, host: Optional[str] = "live"):
     st = manager.get_state(host)
+    store = getattr(request.app.state, "store", None)
     bundle = EvidenceExtractor().extract(st.graph, st.mitre_matches)
     narrative = TemplateNarrator().narrate(bundle) if st.events else "Listening for active kernel syscalls and process activity on host..."
     timeline = AttackNarrativeGenerator().generate_timeline(st.events)
@@ -91,6 +95,8 @@ async def get_dashboard_summary(host: Optional[str] = "live"):
         for m in st.mitre_matches
     ]
 
+    response_actions = await store.load_actions(st.host_id) if store else st.pending_actions
+    audit_log = await store.audit_records() if store else st.audit_log
     return {
         "host_id": st.host_id,
         "host_mode": host,
@@ -113,8 +119,10 @@ async def get_dashboard_summary(host: Optional[str] = "live"):
             for e in sorted(st.events, key=lambda x: str(x.get("time") or x.get("timestamp", "")))
         ],
         "graph": {"nodes": nodes, "edges": edges},
-        "response_actions": st.pending_actions,
-        "audit_log": st.audit_log,
+        "response_actions": response_actions,
+        "audit_log": audit_log,
+        "audit_integrity_valid": verify_audit_chain(audit_log),
+        "intent_prediction": st.intent_prediction,
         "stats": {
             "node_count": len(nodes),
             "edge_count": len(edges),
@@ -126,10 +134,13 @@ async def get_dashboard_summary(host: Optional[str] = "live"):
 
 
 @router.post("/events/ingest")
-async def ingest_event(event: EventIngest, host: Optional[str] = "live"):
+async def ingest_event(event: EventIngest, request: Request, host: Optional[str] = "live"):
     event_dict = event.model_dump(exclude_none=True)
     if "timestamp" not in event_dict or not event_dict["timestamp"]:
         event_dict["timestamp"] = datetime.now(timezone.utc).isoformat()
     st = manager.get_state(host)
-    st.add_event(event_dict)
+    accepted = st.add_event(event_dict)
+    store = getattr(request.app.state, "store", None)
+    if store and accepted:
+        await store.persist_event_snapshot(st.events[-1], st)
     return {"status": "ingested", "host_mode": host, "event": event_dict}

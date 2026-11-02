@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from chronos.api.state import case_service
 
@@ -24,12 +24,14 @@ class AddNoteRequest(BaseModel):
 
 
 @router.get("/cases")
-async def list_cases():
-    return {"cases": case_service.list_cases()}
+async def list_cases(request: Request):
+    store = getattr(request.app.state, "store", None)
+    cases = await store.load_cases() if store else case_service.list_cases()
+    return {"cases": cases}
 
 
 @router.post("/cases")
-async def create_case(req: CreateCaseRequest):
+async def create_case(req: CreateCaseRequest, request: Request):
     c = case_service.create_case(
         title=req.title,
         host_id=req.host_id,
@@ -38,21 +40,34 @@ async def create_case(req: CreateCaseRequest):
         evidence_event_ids=req.evidence_event_ids,
         mitre_technique_ids=req.mitre_technique_ids,
     )
-    return {"status": "created", "case": c.to_dict()}
+    payload = c.to_dict()
+    store = getattr(request.app.state, "store", None)
+    if store:
+        await store.save_case(c.case_id, payload)
+    return {"status": "created", "case": payload}
 
 
 @router.get("/cases/{case_id}")
-async def get_case(case_id: str):
+async def get_case(case_id: str, request: Request):
     c = case_service.get_case(case_id)
+    store = getattr(request.app.state, "store", None)
+    if store and c is None:
+        persisted = next((item for item in await store.load_cases() if item["case_id"] == case_id), None)
+        if persisted:
+            case_service.restore_cases([persisted])
+            c = case_service.get_case(case_id)
     if not c:
         raise HTTPException(status_code=404, detail="Case not found")
     return {"case": c.to_dict()}
 
 
 @router.post("/cases/{case_id}/notes")
-async def add_case_note(case_id: str, req: AddNoteRequest):
+async def add_case_note(case_id: str, req: AddNoteRequest, request: Request):
     try:
         note = case_service.add_note(case_id, author=req.author, content=req.content)
+        store = getattr(request.app.state, "store", None)
+        if store:
+            await store.save_case(case_id, case_service.get_case(case_id).to_dict())
         return {"status": "note_added", "note": note.__dict__}
     except KeyError:
         raise HTTPException(status_code=404, detail="Case not found")

@@ -89,6 +89,15 @@ class CaseService:
     def get_case(self, case_id: str) -> Case | None:
         return self.cases.get(case_id)
 
+    def restore_cases(self, payloads: list[dict[str, Any]]) -> None:
+        restored = {}
+        for item in payloads:
+            data = dict(item)
+            notes = [CaseNote(**note) for note in data.pop("notes", [])]
+            case = Case(**data, notes=notes)
+            restored[case.case_id] = case
+        self.cases.update(restored)
+
     def list_cases(self) -> list[dict[str, Any]]:
         return [c.to_dict() for c in self.cases.values()]
 

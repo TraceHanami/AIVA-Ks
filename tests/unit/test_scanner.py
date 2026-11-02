@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import pytest
 
-from chronos.intelligence.scanner import SignatureEngine
+from chronos.intelligence.scanner import ScanRejectedError, SignatureEngine
 
 
 @pytest.fixture
@@ -86,3 +86,47 @@ def test_scanner_directory_scan(scanner):
         assert threats[0].threat_name == "Linux.Downloader.WgetPipeBash"
     finally:
         shutil.rmtree(temp_dir)
+
+
+def test_scanner_rejects_symlinks_and_oversized_files(tmp_path):
+    target = tmp_path / "payload.sh"
+    target.write_text("#!/bin/sh\necho safe\n")
+    link = tmp_path / "payload-link.sh"
+    link.symlink_to(target)
+    scanner = SignatureEngine(max_file_bytes=8, timeout_seconds=1)
+
+    with pytest.raises(ScanRejectedError, match="Symlink"):
+        scanner.scan_file(str(link))
+    with pytest.raises(ScanRejectedError, match="size limit"):
+        scanner.scan_file(str(target))
+
+
+def test_scanner_reads_but_never_executes_file(tmp_path):
+    marker = tmp_path / "executed"
+    script = tmp_path / "script.sh"
+    script.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    script.chmod(0o755)
+
+    SignatureEngine().scan_file(str(script))
+    assert not marker.exists()
+
+
+def test_scanner_rejects_file_swapped_for_symlink_before_open(tmp_path, monkeypatch):
+    target = tmp_path / "target"
+    target.write_text("secret")
+    candidate = tmp_path / "candidate"
+    candidate.write_text("benign")
+    original_open = os.open
+    swapped = False
+
+    def swapping_open(path, flags, *args, **kwargs):
+        nonlocal swapped
+        if path == candidate.name and kwargs.get("dir_fd") is not None and not swapped:
+            swapped = True
+            candidate.unlink()
+            candidate.symlink_to(target)
+        return original_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swapping_open)
+    with pytest.raises(ScanRejectedError, match="Symlink"):
+        SignatureEngine().scan_file(str(candidate))

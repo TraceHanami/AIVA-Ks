@@ -65,6 +65,73 @@ Legend: ✅ Verified & Tested · 🟡 Implemented / Needs Infrastructure · ⬜ 
 | **18. Deployment** | 🟡 | Container configuration in [`docker/`](docker/) |
 | **19. Testing Framework** | ✅ | Automated Pytest suite with 11 passing tests in [`tests/`](tests/) |
 
+### Live pipeline status
+
+The API's live input is selected with `COLLECTOR_MODE=psutil` (default) or
+`COLLECTOR_MODE=kafka`. Kafka mode consumes the Go collector's JSON events
+from `raw.events` and runs feature extraction, graph updates, MITRE mapping,
+explanations, and policy evaluation in the API process. Configure brokers with
+`AIVA_KAFKA_BROKERS` (default `localhost:9092`). The Kafka consumer uses
+bounded polls and commits offsets after processing each batch. Its metrics
+are available from `/api/health`. Invalid and oversized events are copied to
+`raw.events.dlq`; malformed records do not stop later records from being
+processed.
+
+The Go collector uses a bounded queue and asynchronous batched Kafka writes;
+queue-full and kernel ring-buffer reservation losses are included in its
+periodic `collector_metrics` log record. The network sensor is not attached
+yet, so Kafka mode warns that network-based MITRE rules will not fire.
+
+Intent prediction remains experimental and is off by default. Set
+`AIVA_ENABLE_EXPERIMENTAL_INTENT_PREDICTION=true` to load the baseline model;
+its training data is synthetic, and its result is informational only. The Go
+collector and eBPF path also require generated bpf2go bindings and a compatible
+privileged Linux host; this is not the default local path. See [`ebpf/README.md`](ebpf/README.md), [`streaming/TOPICS.md`](streaming/TOPICS.md)
+and [`streaming/schemas/event.schema.json`](streaming/schemas/event.schema.json)
+for the event contract.
+
+### API security and local setup
+
+The API uses short-lived bearer JWTs. `read_only` users can read; `analyst` and
+`admin` users can submit and approve actions; only `admin` can reset demo state.
+The dashboard keeps the token in a JavaScript module variable in memory (not
+localStorage or sessionStorage) and does not use cookies, so CSRF tokens
+are not needed. Login and action approval are rate-limited. `/livez` is the only
+public application endpoint; it only reports liveness. API JSON preserves
+telemetry values, and the React dashboard renders untrusted strings as inert text.
+
+For local Compose startup, create credentials before starting the stack:
+
+```bash
+cp .env.example .env
+python scripts/create_auth_user.py --username analyst --role admin
+# Put the emitted JSON object inside AIVA_AUTH_USERS_JSON as a one-item JSON array.
+```
+
+Replace every `replace-with-*` value in `.env`. `POSTGRES_PASSWORD` should be a
+long random hexadecimal value because Compose embeds it in the database URL.
+Outside development, startup fails if the JWT secret or configured auth users are
+missing. Compose publishes service ports on `127.0.0.1` by default. Set
+`AIVA_CORS_ORIGINS` to the exact dashboard origins you use. Local non-Compose API
+startup binds to `127.0.0.1` by default; use `make run-backend API_HOST=0.0.0.0`
+to change that explicitly. Bearer tokens are also required on the graph WebSocket; it checks the
+configured `Origin` and accepts a short-lived, single-use ticket issued by the
+authenticated ticket endpoint.
+
+The scanner reads regular files only, follows no symlinks, caps each file at
+`AIVA_SCAN_MAX_FILE_BYTES` (10 MiB by default), caps directory scans at
+`AIVA_SCAN_MAX_FILES`, and enforces `AIVA_SCAN_TIMEOUT_SECONDS`. It inspects file
+contents as data and never executes them. Its signature set is a research
+prototype and is not a general malware verdict engine.
+
+To smoke-test Kafka ingestion with Compose, start the profile and run the
+publisher from the repository root (requires the Python Kafka dependency):
+
+```bash
+docker compose -f docker/docker-compose.yml --profile kafka-smoke up --build -d kafka kafka-smoke-api
+AIVA_KAFKA_BROKERS=localhost:29092 AIVA_SMOKE_USERNAME=analyst AIVA_SMOKE_PASSWORD='your-password' .venv/bin/python scripts/kafka_smoke.py
+```
+
 ---
 
 ## ⚡ Quickstart
@@ -201,3 +268,29 @@ aiva-ks/
 ## 📜 License
 
 This project is licensed under the [MIT License](LICENSE).
+# Authentication and durable storage
+
+The dashboard keeps its short-lived bearer token in a JavaScript module variable
+in page memory; it is not written to local or session storage and is cleared by
+logout or a page reload. This avoids persistent browser storage. An HttpOnly
+cookie is not used because the current API uses bearer headers; adopting cookies
+would require adding CSRF tokens and SameSite policy to the full login flow.
+Create the first database administrator with
+`python scripts/bootstrap_admin.py <username>` after migrations have run. The
+operator enters the password interactively; there are no default credentials.
+See [database/README.md](database/README.md) for migrations, retention, executor
+privileges, and audit backup/restore instructions.
+
+JWT signing uses HS256 with a 32-byte minimum secret and a `kid` header. Rotate by
+setting a new `AIVA_JWT_SECRET`/`AIVA_JWT_KEY_ID` and temporarily configuring the
+previous pair as `AIVA_JWT_OLD_SECRET`/`AIVA_JWT_OLD_KEY_ID`; remove the old pair
+after the 15-minute token lifetime plus clock skew. Collector HMAC rotation uses
+`AIVA_KAFKA_EVENT_HMAC_OLD_SECRET` while replacing the collector key. Signed event
+timestamps are accepted only within `AIVA_KAFKA_EVENT_MAX_AGE_SECONDS` (300 by
+default); keep collector and API clocks synchronized.
+
+Run the full database-backed test suite against a disposable Compose database
+with `scripts/run_integration.sh`. CI separately applies Alembic migrations with
+the migration role and runs pytest using the restricted runtime role. Detection
+replay datasets, metrics, thresholds, and limitations are documented in
+[`docs/EVALUATION.md`](docs/EVALUATION.md).

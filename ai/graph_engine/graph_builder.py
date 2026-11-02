@@ -172,16 +172,15 @@ class BehavioralGraph:
 
 class Neo4jGraphStore:
     """
-    Production adapter — same ingest_event/propagate_risk interface,
-    backed by Cypher MERGE statements instead of in-memory NetworkX,
-    for graphs that need cross-host correlation or exceed single-process
-    memory. Swap-in once MVP-1 graph volume outgrows NetworkX.
+    UNIMPLEMENTED prototype placeholder. This class has no Neo4j connection
+    or working methods; the active graph implementation is BehavioralGraph
+    backed by in-memory NetworkX. The Cypher below is illustrative only.
 
         MERGE (p:Process {id: $pid_key}) ON CREATE SET p.label = $label
         MERGE (f:File {id: $file_key})
         MERGE (p)-[:WRITES {event_id: $event_id}]->(f)
 
-    Risk propagation becomes a Cypher/GDS PageRank-style query instead of
-    the pure-Python loop above.
+    A real adapter would need explicit connection management, persistence,
+    and tested risk propagation before it could replace BehavioralGraph.
     """
     pass

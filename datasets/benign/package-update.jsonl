@@ -1,0 +1,2 @@
+{"event_id":"benign-pkg-1","time":"2026-10-20T10:00:00Z","host_id":"eval","pid":120,"tid":120,"ppid":1,"uid":0,"comm":"apt","syscall":"execve","category":"process","args":{"filename":"/usr/bin/apt"}}
+{"event_id":"benign-pkg-2","time":"2026-10-20T10:00:04Z","host_id":"eval","pid":120,"tid":120,"ppid":1,"uid":0,"comm":"apt","syscall":"openat","category":"file","args":{"filename":"/var/lib/dpkg/status","flags":0}}

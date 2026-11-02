@@ -1,0 +1,63 @@
+rules:
+  - technique_id: T1055
+    name: Process Injection
+    tactic: Defense Evasion
+    kill_chain_order: 4
+    variants:
+      - selector: {syscall: [ptrace]}
+        confidence: 0.72
+        rationale: ptrace syscall observed; requires analyst review
+      - selector: {syscall: [mprotect], rwx: true}
+        confidence: 0.82
+        rationale: executable writable memory protection requested
+  - technique_id: T1003
+    name: OS Credential Dumping
+    tactic: Credential Access
+    kill_chain_order: 5
+    variants:
+      - selector: {syscall: [open, openat, read], filename_contains: [/etc/shadow, /etc/gshadow]}
+        confidence: 0.78
+        rationale: credential store path accessed
+  - technique_id: T1041
+    name: Exfiltration Over C2 Channel
+    tactic: Exfiltration
+    kill_chain_order: 7
+    variants:
+      - all_of:
+          - {syscall: [connect], comm_in: [curl, wget, nc, ncat, python, python3]}
+          - {syscall: [write], bytes_gt: 1000}
+        same_pid: true
+        confidence: 0.72
+        rationale: network-capable process both wrote over 1000 bytes and requested an outbound connection; exfiltration is not proven
+  - technique_id: T1105
+    name: Ingress Tool Transfer
+    tactic: Command and Control
+    kill_chain_order: 6
+    variants:
+      - selector: {syscall: [connect], comm_in: [curl, wget]}
+        confidence: 0.62
+        rationale: common transfer utility connected outbound; transfer is not proven
+  - technique_id: T1547
+    name: Boot or Logon Autostart Execution
+    tactic: Persistence
+    kill_chain_order: 3
+    variants:
+      - selector: {syscall: [open, openat], filename_contains: [/etc/cron, /etc/systemd/system, /.config/autostart], write_flag: 3}
+        confidence: 0.68
+        rationale: writable open requested for an autostart location
+  - technique_id: T1071
+    name: Application Layer Protocol
+    tactic: Command and Control
+    kill_chain_order: 6
+    variants:
+      - selector: {syscall: [connect], dport_in: [53, 443, 8443], comm_in: [curl, wget, nc, ncat, python, python3]}
+        confidence: 0.62
+        rationale: network-capable process used a commonly blended port
+  - technique_id: T1059
+    name: Command and Scripting Interpreter
+    tactic: Execution
+    kill_chain_order: 2
+    variants:
+      - selector: {syscall: [execve], comm_in: [bash, sh, python, python3, perl, powershell]}
+        confidence: 0.62
+        rationale: scripting interpreter execution observed; script content is unavailable

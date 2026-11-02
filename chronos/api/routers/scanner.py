@@ -1,11 +1,11 @@
 """CHRONOS API — File & Directory Scanner Router."""
 from __future__ import annotations
 
-import os
-from typing import Optional
+import asyncio
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
-from chronos.intelligence.scanner import SignatureEngine
+from pydantic import BaseModel, Field
+from chronos.config.settings import get_settings
+from chronos.intelligence.scanner import ScanRejectedError, SignatureEngine
 
 router = APIRouter(tags=["Scanner"])
 scanner = SignatureEngine()
@@ -13,14 +13,23 @@ scanner = SignatureEngine()
 
 class ScanRequest(BaseModel):
     path: str
-    max_files: Optional[int] = 200
+    max_files: int = Field(default=200, ge=1, le=200)
 
 
 @router.post("/scan/file")
 async def scan_file_endpoint(req: ScanRequest):
-    if not os.path.exists(req.path):
-        raise HTTPException(status_code=404, detail="File path not found")
-    res = scanner.scan_file(req.path)
+    try:
+        res = await asyncio.wait_for(
+            asyncio.to_thread(scanner.scan_file, req.path, get_settings().SCAN_TIMEOUT_SECONDS),
+            timeout=get_settings().SCAN_TIMEOUT_SECONDS,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="File path not found") from exc
+    except ScanRejectedError as exc:
+        code = 413 if "size limit" in str(exc) else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=408, detail="File scan timed out") from exc
     return {
         "status": "threat_detected" if res.is_threat else "clean",
         "result": {
@@ -38,9 +47,20 @@ async def scan_file_endpoint(req: ScanRequest):
 
 @router.post("/scan/directory")
 async def scan_directory_endpoint(req: ScanRequest):
-    if not os.path.exists(req.path):
-        raise HTTPException(status_code=404, detail="Directory path not found")
-    threats = scanner.scan_directory(req.path, max_files=req.max_files or 200)
+    try:
+        threats = await asyncio.wait_for(
+            asyncio.to_thread(
+                scanner.scan_directory, req.path, req.max_files, get_settings().SCAN_TIMEOUT_SECONDS,
+            ),
+            timeout=get_settings().SCAN_TIMEOUT_SECONDS,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Directory path not found") from exc
+    except ScanRejectedError as exc:
+        code = 413 if "size limit" in str(exc) else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=408, detail="Directory scan timed out") from exc
     return {
         "scanned_path": req.path,
         "threats_found_count": len(threats),

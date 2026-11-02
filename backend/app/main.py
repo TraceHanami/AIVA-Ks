@@ -1,7 +1,6 @@
 from contextlib import asynccontextmanager
 import asyncio
 from datetime import datetime, timezone
-import json
 import os
 import socket
 import sys
@@ -9,9 +8,10 @@ import uuid
 from typing import Any, Optional
 import psutil
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
 
 # Add paths for AI engine and response engine
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
@@ -20,7 +20,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 from ai.explainability.explainer import AttackNarrativeGenerator, EvidenceExtractor, TemplateNarrator
 from ai.graph_engine.graph_builder import BehavioralGraph
 from ai.mitre_mapping.mapping_engine import MitreMapper
-from ai.scanner import SignatureEngine
 from ai.threat_heatmap.heatmap_engine import ThreatHeatmapEngine
 from ai.threat_intel.threat_intel_engine import ThreatIntelEngine
 from ai.ueba.ueba_engine import UebaEngine
@@ -28,8 +27,24 @@ from app.services.case_service import CaseService
 from app.services.replay_service import ReplayService
 from policy_engine import PolicyEngine, ResponseExecutor
 from tests.test_pipeline import ATTACK_EVENTS, BENIGN_EVENTS, HOST
+from chronos.api.security import (
+    ROLE_ORDER,
+    Principal,
+    decode_access_token,
+    request_limiter,
+    token_revoked_locally,
+    validate_security_config,
+)
+from chronos.response.audit import append_audit_record, verify_audit_chain
+from chronos.response.process_identity import capture_process_identity
+from chronos.config.settings import get_settings
+from app.api.auth import router as backend_auth_router
+from app.api.graphs import router as backend_graphs_router
+from chronos.api.routers import scanner as scanner_router
+from chronos.storage.store import PostgresStore
 
-scanner = SignatureEngine()
+scanner = scanner_router.scanner
+
 threat_intel = ThreatIntelEngine()
 ueba = UebaEngine()
 case_service = CaseService()
@@ -166,29 +181,76 @@ async def live_collector_worker(app_manager):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    task = asyncio.create_task(live_collector_worker(manager))
-    yield
-    task.cancel()
+    settings = app.state.settings
+    validate_security_config(require_users=False, settings=settings)
+    store = PostgresStore(settings.DATABASE_URL) if settings.DATABASE_URL else None
+    app.state.store = store
+    if not settings.COLLECTOR_ENABLED:
+        task = None
+    else:
+        task = asyncio.create_task(live_collector_worker(manager))
     try:
-        await task
-    except asyncio.CancelledError:
-        pass
+        yield
+    finally:
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        if store:
+            await store.close()
 
 
+settings = get_settings()
 app = FastAPI(
     title="AIVA-KS API",
     description="AI-Powered Intelligent Kernel Security Visualizer & Response Engine",
     version="1.0.0",
     lifespan=lifespan,
 )
+app.state.settings = settings
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=False,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.middleware("http")
+async def authenticate_rest(request: Request, call_next):
+    if request.url.path in {"/api/auth/login", "/livez"} or request.method == "OPTIONS":
+        return await call_next(request)
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        return JSONResponse({"detail": "Bearer authentication required"}, status_code=401)
+    try:
+        principal = decode_access_token(token)
+    except HTTPException as exc:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    if token_revoked_locally(principal.jti):
+        return JSONResponse({"detail": "Token has been revoked"}, status_code=401)
+    minimum = "admin" if request.url.path == "/api/reset" else (
+        "read_only" if request.url.path == "/api/auth/ws-ticket" else "analyst"
+    )
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and ROLE_ORDER.get(principal.role, -1) < ROLE_ORDER[minimum]:
+        return JSONResponse({"detail": "Insufficient role"}, status_code=403)
+    request.state.principal = principal
+    return await call_next(request)
+
+
+
+app.include_router(backend_auth_router, prefix="/api/auth")
+app.include_router(backend_graphs_router, prefix="/api/graphs", tags=["Graphs"])
+app.include_router(scanner_router.router, prefix="/api")
+
+
+@app.get("/livez", include_in_schema=False)
+async def liveness():
+    return {"status": "ok"}
 
 
 class EventIngest(BaseModel):
@@ -206,8 +268,8 @@ class EventIngest(BaseModel):
 
 
 class ActionApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     action_id: str
-    approver: str = "security_lead"
     approved: bool = True
 
 
@@ -249,19 +311,31 @@ class SecurityState:
         target = {"pid": 4260, "host_id": self.host_id}
         evaluated_actions = PolicyEngine().evaluate(self.mitre_matches, overall_risk, target=target)
 
-        self.pending_actions = [
-            {
+        self.pending_actions = []
+        for i, act in enumerate(evaluated_actions):
+            target = dict(act.target)
+            if act.action_type == ActionType.ISOLATE_PROCESS and target.get("pid") is not None:
+                target["process_identity"] = capture_process_identity(int(target["pid"]))
+            unsupported = act.status == "unsupported"
+            action = {
                 "action_id": f"act-{i+1:03d}",
                 "policy_name": act.policy_name,
                 "action_type": act.action_type.value,
-                "target": act.target,
+                "target": target,
                 "mode": act.mode.value,
-                "requires_approval": (act.mode.value == "recommend"),
-                "status": "pending_approval" if act.status == "awaiting_approval" else act.status,
+                "supported": not unsupported,
+                "requires_approval": act.mode.value == "recommend" and not unsupported,
+                "status": "unsupported" if unsupported else "pending_approval" if act.status == "awaiting_approval" else act.status,
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
-            for i, act in enumerate(evaluated_actions)
-        ]
+            self.pending_actions.append(action)
+            if unsupported:
+                append_audit_record(self.audit_log, {
+                    "id": str(uuid.uuid4()), "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "actor": "system", "action_id": action["action_id"],
+                    "action_type": action["action_type"], "target": target,
+                    "status": "UNSUPPORTED", "details": "No executor capability is configured.",
+                })
 
 
     def add_event(self, event: dict[str, Any]):
@@ -410,6 +484,7 @@ async def get_dashboard_summary(host: Optional[str] = "live"):
         },
         "response_actions": st.pending_actions,
         "audit_log": st.audit_log,
+        "audit_integrity_valid": verify_audit_chain(st.audit_log),
         "stats": {
             "node_count": len(nodes),
             "edge_count": len(edges),
@@ -431,12 +506,28 @@ async def ingest_event(event: EventIngest, host: Optional[str] = "live"):
 
 
 @app.post("/api/actions/approve")
-async def approve_action(req: ActionApproveRequest, host: Optional[str] = "live"):
+async def approve_action(req: ActionApproveRequest, request: Request, host: Optional[str] = "live"):
+    principal: Principal = request.state.principal
+    peer = request.client.host if request.client else "unknown"
+    request_limiter.check(f"approval:{principal.username}:{peer}", limit=10)
     st = manager.get_state(host)
     for action in st.pending_actions:
         if action["action_id"] == req.action_id:
+            if action.get("supported") is False or action.get("status") == "unsupported":
+                append_audit_record(st.audit_log, {
+                    "id": str(uuid.uuid4()), "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "actor": principal.username, "action_id": req.action_id,
+                    "action_type": action["action_type"], "target": action["target"],
+                    "status": "UNSUPPORTED", "details": "Action is not executable by this build.",
+                })
+                return {"status": "unsupported", "action": action}
             if req.approved:
-                action["status"] = "executed"
+                append_audit_record(st.audit_log, {
+                    "id": str(uuid.uuid4()), "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "actor": principal.username, "action_id": req.action_id,
+                    "action_type": action["action_type"], "target": action["target"],
+                    "status": "APPROVED", "details": "Authenticated analyst approved the action.",
+                })
                 executor = ResponseExecutor()
                 # Build ResponseAction to invoke real remediation logic
                 from policy_engine import ActionType, ResponseAction, ResponseMode
@@ -449,32 +540,32 @@ async def approve_action(req: ActionApproveRequest, host: Optional[str] = "live"
                         mode=ResponseMode.RECOMMEND,
                         status="awaiting_approval",
                     )
-                    executed_act = executor.approve_and_execute(act_obj, approved_by=req.approver)
+                    executed_act = executor.approve_and_execute(act_obj, approved_by=principal.username)
                     exec_details = executed_act.triggered_by
+                    action["status"] = executed_act.status
+                    audit_status = "SIMULATED" if executed_act.status == "simulated" else "EXECUTED"
                 except Exception as e:
-                    exec_details = f"Executed with warning: {e}"
+                    exec_details = f"Execution failed: {e}"
+                    action["status"] = "failed"
+                    audit_status = "FAILED"
 
-                st.audit_log.insert(0, {
-                    "id": str(uuid.uuid4()),
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "actor": req.approver,
+                append_audit_record(st.audit_log, {
+                    "id": str(uuid.uuid4()), "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "actor": principal.username,
                     "action_id": req.action_id,
                     "action_type": action["action_type"],
                     "target": action["target"],
-                    "status": "SUCCESS",
-                    "details": f"Analyst authorized {action['action_type']} | {exec_details}",
+                    "status": audit_status, "details": exec_details,
                 })
             else:
                 action["status"] = "rejected"
-                st.audit_log.insert(0, {
-                    "id": str(uuid.uuid4()),
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "actor": req.approver,
+                append_audit_record(st.audit_log, {
+                    "id": str(uuid.uuid4()), "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "actor": principal.username,
                     "action_id": req.action_id,
                     "action_type": action["action_type"],
                     "target": action["target"],
-                    "status": "REJECTED",
-                    "details": f"Analyst rejected containment action {action['action_type']}",
+                    "status": "REJECTED", "details": f"Analyst rejected {action['action_type']}.",
                 })
             return {"status": "updated", "action": action}
     raise HTTPException(status_code=404, detail="Action ID not found")
@@ -543,55 +634,6 @@ async def copilot_chat(req: CopilotQuestion, host: Optional[str] = "live"):
 async def copilot_history(host: Optional[str] = "live"):
     st = manager.get_state(host)
     return {"history": st.chat_history}
-
-
-class ScanRequest(BaseModel):
-    path: str
-    max_files: Optional[int] = 200
-
-
-@app.post("/api/scan/file")
-async def scan_file_endpoint(req: ScanRequest):
-    """On-demand file scan against known threat signatures and heuristics."""
-    if not os.path.exists(req.path):
-        raise HTTPException(status_code=404, detail="File path not found")
-    res = scanner.scan_file(req.path)
-    return {
-        "status": "threat_detected" if res.is_threat else "clean",
-        "result": {
-            "path": res.target_path,
-            "is_threat": res.is_threat,
-            "threat_name": res.threat_name,
-            "threat_type": res.threat_type,
-            "severity": res.severity,
-            "confidence": res.confidence,
-            "sha256": res.sha256,
-            "description": res.description,
-        }
-    }
-
-
-@app.post("/api/scan/directory")
-async def scan_directory_endpoint(req: ScanRequest):
-    """On-demand directory/filesystem scan."""
-    if not os.path.exists(req.path):
-        raise HTTPException(status_code=404, detail="Directory path not found")
-    threats = scanner.scan_directory(req.path, max_files=req.max_files or 200)
-    return {
-        "scanned_path": req.path,
-        "threats_found_count": len(threats),
-        "threats": [
-            {
-                "path": t.target_path,
-                "threat_name": t.threat_name,
-                "severity": t.severity,
-                "confidence": t.confidence,
-                "sha256": t.sha256,
-                "description": t.description,
-            }
-            for t in threats
-        ]
-    }
 
 
 # ==============================================================================

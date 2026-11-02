@@ -1,0 +1,1 @@
+{"event_id":"attack-c2-1","time":"2026-10-20T14:40:00Z","host_id":"eval","pid":540,"tid":540,"ppid":1,"uid":1000,"comm":"python3","syscall":"connect","category":"network","args":{"daddr":"203.0.113.9","dport":443}}

@@ -10,13 +10,33 @@ import os
 import sys
 import urllib.request
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 API_BASE = os.environ.get("AIVA_API_URL", "http://127.0.0.1:8000")
+
+
+def _get_auth_token() -> str:
+    token = os.environ.get("AIVA_API_TOKEN")
+    if token:
+        return token
+    try:
+        from chronos.api.security import issue_access_token
+        return issue_access_token("cli_admin", "admin")
+    except Exception:
+        return ""
 
 
 def query_api(endpoint: str, method: str = "GET", data: dict = None):
     url = f"{API_BASE}{endpoint}"
     req_data = json.dumps(data).encode("utf-8") if data else None
     headers = {"Content-Type": "application/json"} if data else {}
+    token = _get_auth_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, data=req_data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:

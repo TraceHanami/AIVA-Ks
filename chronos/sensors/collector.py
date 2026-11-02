@@ -11,14 +11,12 @@ import os
 import socket
 import psutil
 from chronos.intelligence.scanner import SignatureEngine
+from chronos.sensors.metrics import PipelineMetrics
 
 scanner = SignatureEngine()
 
 
-async def live_collector_worker(app_manager):
-    """Background async worker collecting live host process and network telemetry."""
-    st = app_manager.live_state
-
+def _collect_initial_snapshot(st, metrics: PipelineMetrics | None) -> None:
     # 1. Baseline process tree snapshot
     count = 0
     for proc in psutil.process_iter(['pid', 'ppid', 'name', 'cmdline']):
@@ -37,6 +35,8 @@ async def live_collector_worker(app_manager):
                 "target_path": cmdline[:100] if cmdline else f"/{comm}",
                 "anomaly_score": 0.0,
             })
+            if metrics:
+                metrics.event_processed()
             count += 1
             if count >= 35:
                 break
@@ -63,8 +63,20 @@ async def live_collector_worker(app_manager):
                     "target_port": conn.raddr.port,
                     "anomaly_score": 0.05,
                 })
+                if metrics:
+                    metrics.event_processed()
     except (psutil.AccessDenied, Exception):
         pass
+
+
+async def live_collector_worker(app_manager, metrics: PipelineMetrics | None = None, store=None):
+    """Background async worker collecting live host process and network telemetry."""
+    st = app_manager.live_state
+    event_count_before = len(st.events)
+    await asyncio.to_thread(_collect_initial_snapshot, st, metrics)
+    if store:
+        for initial_event in st.events[event_count_before:]:
+            await store.persist_event_snapshot(initial_event, st)
 
     # 3. Continuous real-time polling loop
     seen_pids = set(psutil.pids())
@@ -96,7 +108,7 @@ async def live_collector_worker(app_manager):
                     except (psutil.AccessDenied, Exception):
                         pass
 
-                    st.add_event({
+                    accepted = st.add_event({
                         "event_type": "execve",
                         "pid": pid,
                         "ppid": ppid,
@@ -104,6 +116,10 @@ async def live_collector_worker(app_manager):
                         "target_path": cmdline[:120] if cmdline else f"/{comm}",
                         "anomaly_score": anomaly,
                     })
+                    if metrics and accepted:
+                        metrics.event_processed()
+                    if store and accepted:
+                        await store.persist_event_snapshot(st.events[-1], st)
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     pass
 
@@ -118,7 +134,7 @@ async def live_collector_worker(app_manager):
                                 comm = p.name()
                             except Exception:
                                 comm = "network_proc"
-                            st.add_event({
+                            accepted = st.add_event({
                                 "event_type": "connect",
                                 "pid": conn.pid,
                                 "ppid": 1,
@@ -127,6 +143,10 @@ async def live_collector_worker(app_manager):
                                 "target_port": conn.raddr.port,
                                 "anomaly_score": 0.05,
                             })
+                            if metrics and accepted:
+                                metrics.event_processed()
+                            if store and accepted:
+                                await store.persist_event_snapshot(st.events[-1], st)
                 except Exception:
                     pass
 

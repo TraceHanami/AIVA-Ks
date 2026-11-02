@@ -11,7 +11,7 @@ enum event_type {
     EVT_CLONE  = 3,
     EVT_OPEN   = 4,
     EVT_UNLINK = 5,
-    EVT_CONNECT = 6,
+    EVT_CONNECT = 6, /* IPv4 sys_enter_connect attempt; destination only */
     EVT_ACCEPT  = 7,
     EVT_PTRACE  = 8,
     EVT_MPROTECT = 9,
@@ -19,6 +19,7 @@ enum event_type {
     EVT_SOCKET  = 11,
     EVT_BIND    = 12,
     EVT_LISTEN  = 13,
+    EVT_WRITE   = 14,
 };
 
 /*

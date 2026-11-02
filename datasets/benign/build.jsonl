@@ -1,0 +1,2 @@
+{"event_id":"benign-build-1","time":"2026-10-20T11:00:00Z","host_id":"eval","pid":200,"tid":200,"ppid":1,"uid":1000,"comm":"make","syscall":"execve","category":"process","args":{"filename":"/usr/bin/make"}}
+{"event_id":"benign-build-2","time":"2026-10-20T11:00:08Z","host_id":"eval","pid":200,"tid":200,"ppid":1,"uid":1000,"comm":"make","syscall":"write","category":"file","args":{"filename":"/tmp/output.o","bytes":4096}}
