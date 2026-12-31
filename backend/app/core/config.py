@@ -48,13 +48,13 @@ class Settings(BaseSettings):
     service_name: str = Field(default="aiva-ks", description="Service name for observability")
     environment: str = Field(default="development", description="Deployment environment")
 
-@validator("jwt_secret", pre=True)
-def jwt_secret_must_be_set(cls, v):
-    if not v or v.strip() in {"test-secret", "your-jwt-secret-change-this", ""}:
-        raise ValueError(
-            "JWT secret must be configured via AIVA_JWT_SECRET environment variable"
-        )
-    return v
+    @validator("jwt_secret", pre=True)
+    def jwt_secret_must_be_set(cls, v):
+        if not v or v.strip() in {"test-secret", "your-jwt-secret-change-this", ""}:
+            raise ValueError(
+                "JWT secret must be configured via AIVA_JWT_SECRET environment variable"
+            )
+        return v
 
     @validator("cors_origins", pre=True)
     def parse_cors_origins(cls, v):

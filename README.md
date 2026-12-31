@@ -1,8 +1,17 @@
 # AIVA-KS
 
-**AI-Powered Intelligent Kernel Security Visualizer — Behavioral Graph & Attack Intent Engine**
+**AI-Powered Intelligent Kernel Security Visualizer**
 
-AIVA-KS is a research platform for kernel-level behavioral security monitoring, built to capture low-level Linux syscall telemetry via CO-RE eBPF, construct directed multi-entity attack graphs, map evidence to MITRE ATT&CK techniques, and evaluate human-in-the-loop response policies. The system is intentionally split into independently-deployable services so that any one layer (e.g., the intent-prediction model) can be swapped or re-trained without touching the others.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python: 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](pyproject.toml)
+[![Build Status](https://img.shields.io/badge/tests-passing-brightgreen.svg)](tests/)
+[![Architecture](https://img.shields.io/badge/Architecture-CO--RE%20eBPF-orange.svg)](docs/ARCHITECTURE.md)
+
+Research platform for kernel-level behavioral security monitoring with attack-intent prediction, explainability (XAI), threat heatmaps, and policy-governed response tooling.
+
+```
+     Observe ──► Understand ──► Predict ──► Explain ──► Visualize ──► Respond
+```
 
 ---
 
@@ -24,11 +33,13 @@ AIVA-KS is a research platform for kernel-level behavioral security monitoring, 
 - Zero-disruption response engine (RECOMMEND mode by default)
 - Real-time WebSocket dashboard with React/TypeScript
 
+**Purpose Statement:** AIVA-KS is a research platform for kernel-level behavioral security monitoring, built so that raw kernel telemetry can be traced end-to-end to a human-readable explanation and (optionally) a bounded containment action. The system is intentionally split into independently-deployable services so that any one layer (e.g., the intent-prediction model) can be swapped or re-trained without touching the others.
+
 ---
 
 ## 2. Project Overview
 
-AIVA-KS observes kernel behavior, reasons about it, and presents the findings to a human analyst. The pipeline is:
+AIVA-KS observes kernel behavior, reasons about it, and presents the findings to a human analyst. The pipeline flows:
 
 ```mermaid
 graph TD
@@ -85,7 +96,7 @@ The verified execution pipeline flows as follows:
 
 6. **Graph + MITRE -> Intent Prediction**: The `IntentPredictor` (GradientBoostingClassifier) takes the 11-dimensional feature vector (max_node_risk, mean_node_risk, injects_edge_count, rwx_mprotect_count, credential_file_access_count, file_write_bytes_rate, distinct_outbound_targets, process_lifespan_s, syscall_rate_overall, child_process_count) and predicts one of 7 intent classes with ~99.8% held-out accuracy.
 
-7. **Graph + MITRE -> Threat Heatmap**: The heatmap engine aggregates per-node risk into area-level scores (process, network, filesystem, memory) using a soft-max-like weighted aggregation (peak_weight=0.7, avg_weight=0.3) so dominant risk is not diluted.
+7. **Graph + MITRE -> Threat Heatmap**: The heatmap engine (`ai/threat_heatmap/heatmap_engine.py`) aggregates per-node risk into area-level scores (process, network, filesystem, memory) using a soft-max-like weighted aggregation (peak_weight=0.7, avg_weight=0.3) so dominant risk is not diluted.
 
 8. **Graph + MITRE -> Evidence Extraction**: The `EvidenceExtractor` pulls concrete, cited facts (which events, which files, which techniques) out of the graph + MITRE matches. This stage is deterministic and produces the same evidence bundle every time — the narrative is auditable because every claim traces back to an event_id.
 
@@ -112,7 +123,7 @@ The verified execution pipeline flows as follows:
 | **Response Engine** | Policy-driven, human-in-the-loop RECOMMEND mode | ✅ Implemented |
 | **Backend** | FastAPI (REST + WebSocket, Pydantic validation, OpenAPI) | ✅ Implemented |
 | **Frontend** | React 19 + TypeScript + Tailwind (+ React Flow) | ✅ Implemented |
-| **Infra** | Docker Compose (postgres, kafka, zookeeper, backend, frontend) | ✅ Configured |
+| **Infrastructure** | Docker Compose (postgres, kafka, zookeeper, backend, frontend) | ✅ Configured |
 
 ---
 
@@ -319,7 +330,7 @@ Copy `.env.example` from the backend directory and set the following required va
 | `AIVA_KAFKA_BROKERS` | No | `kafka:9092` | Kafka broker address(es) |
 | `AIVA_HOST_ID` | No | (auto-derived from hostname) | Host identifier for Kafka key partitioning |
 | `AIVA_ENVIRONMENT` | No | `development` | Influences CORS origins, feature flags |
-| `AIVA_SERVICE_NAME` | No | `aiva-ks` | Service name for observability/logging |
+| `AIVA_SERVICE_NAME` | No | `aiva-ks` | Service name for observability |
 
 ### CORS Configuration
 
@@ -435,7 +446,7 @@ graph.propagate_risk()
 
 mapper = MitreMapper()
 matches = mapper.map_events(ATTACK_EVENTS, graph)
-print(f'MITRE matches: {len(matches)} (technique IDs: {{{", '.join(m.technique.technique_id for m in matches)}}})')
+print(f'MITRE matches: {len(matches)} (technique IDs: {{{', '.join(m.technique.technique_id for m in matches)}}})')
 
 bundle = EvidenceExtractor().extract(graph, matches)
 print(f'Evidence events: {len(bundle.evidence_event_ids)}')
@@ -502,7 +513,7 @@ print(f'Isolate actions (must be RECOMMEND): {len(isolate)} — mode={isolate[0]
 
 - Syscall arguments that may contain sensitive data (file paths, command lines, environment variables) are redacted/structured before leaving the feature-extraction boundary
 - LLM/Explainability calls only ever receive the **EvidenceBundle** (pre-extracted event_ids, technique matches, risk scores) — never raw telemetry
-- The chatbot/ copilot context is grounded in the evidence bundle only; it cannot “hallucinate” events that did not occur
+- The chatbot/ copilot context is grounded in the evidence bundle only; it cannot "hallucinate" events that did not occur
 
 ---
 
@@ -586,7 +597,7 @@ The project was assembled as a comprehensive engineering exercise demonstrating 
 
 ---
 
-## Appendix: Quick Command Reference
+## 18. Quick Command Reference
 
 ```bash
 # Development lifecycle
