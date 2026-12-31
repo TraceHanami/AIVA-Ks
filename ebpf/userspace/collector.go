@@ -25,6 +25,8 @@ import (
 )
 
 // mirrors ebpf/include/events.h — field order and sizes must match exactly.
+// Layout matches C aiva_event struct: 96 bytes total with natural alignment.
+// Field order follows the C struct to ensure correct ring buffer deserialization.
 type rawEvent struct {
 	TimestampNs   uint64
 	Pid           uint32
@@ -33,15 +35,14 @@ type rawEvent struct {
 	Uid           uint32
 	Gid           uint32
 	Type          uint8
-	_             [3]byte // struct padding to match C alignment
+	_             [3]byte // padding so comm aligns to offset 32 (after type at offset 28)
 	Comm          [16]byte
-	Filename      [256]byte
 	Saddr         uint32
 	Daddr         uint32
 	Sport         uint16
 	Dport         uint16
 	Protocol      uint8
-	_             [3]byte
+	_             [3]byte // padding so addr aligns to offset 64 (after protocol at offset 60)
 	Addr          uint64
 	Length        uint64
 	ProtFlags     uint32

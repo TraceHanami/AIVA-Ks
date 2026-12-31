@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Numeric, String, func
+from sqlalchemy import Boolean, BIGINT, Integer, Column, DateTime, ForeignKey, Numeric, String, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import DeclarativeBase
 
@@ -24,6 +24,22 @@ class Host(Base):
     __tablename__ = "hosts"
     host_id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     hostname = Column(String, nullable=False)
+
+
+class Event(Base):
+    __tablename__ = "events"
+    event_id = Column(Integer, primary_key=True)
+    time = Column(DateTime(timezone=True), nullable=False)
+    host_id = Column(PGUUID(as_uuid=True), ForeignKey("hosts.host_id"), nullable=False)
+    pid = Column(Integer, nullable=False)
+    tid = Column(Integer)
+    ppid = Column(Integer)
+    uid = Column(Integer)
+    comm = Column(String)
+    syscall = Column(String, nullable=False)
+    category = Column(String, nullable=False)
+    args = Column(JSONB)
+    return_code = Column(Integer)
 
 
 class AttackGraph(Base):
@@ -67,3 +83,25 @@ class Investigation(Base):
     notes = Column(String)
     status = Column(String, nullable=False, default="open")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class ChatHistory(Base):
+    __tablename__ = "chat_history"
+    message_id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    investigation_id = Column(PGUUID(as_uuid=True), ForeignKey("alerts.alert_id"))
+    role = Column(String, nullable=False)
+    content = Column(String, nullable=False)
+    retrieved_context = Column(JSONB)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class Response(Base):
+    __tablename__ = "responses"
+    response_id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    alert_id = Column(PGUUID(as_uuid=True), ForeignKey("alerts.alert_id"))
+    action_type = Column(String, nullable=False)
+    target = Column(JSONB, nullable=False)
+    triggered_by = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="pending")
+    executed_at = Column(DateTime(timezone=True))
+    rollback_of = Column(PGUUID(as_uuid=True), ForeignKey("responses.response_id"))
