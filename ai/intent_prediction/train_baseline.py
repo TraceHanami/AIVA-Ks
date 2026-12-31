@@ -21,7 +21,6 @@ The GNN upgrade path is sketched in `gnn_model.py` (interface only).
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import numpy as np

@@ -5,12 +5,12 @@ AIVA-KS Live Host OS Telemetry Collector.
 Monitors real processes, network connections, and system activities on your
 Linux host and streams them directly into the AIVA-KS Backend API in real time.
 """
+import json
 import os
 import socket
-import sys
 import time
 import urllib.request
-import json
+
 import psutil
 
 BACKEND_API_URL = os.environ.get("AIVA_API_URL", "http://127.0.0.1:8000/api/events/ingest")

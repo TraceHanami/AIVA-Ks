@@ -1,10 +1,9 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-
 from app.core.security import require_role
 from app.schemas.schemas import AlertOut, AlertStatusUpdate
 from app.services.alert_service import AlertService
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 router = APIRouter()
 

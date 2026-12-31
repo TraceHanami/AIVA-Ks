@@ -3,8 +3,6 @@ import logging
 import sys
 from datetime import datetime, timezone
 
-from app.core.config import settings
-
 
 class StructuredFormatter(logging.Formatter):
     """JSON-structured log formatter for structured logging / observability."""

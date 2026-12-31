@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -8,8 +8,8 @@ from pydantic import BaseModel, Field
 class AlertOut(BaseModel):
     alert_id: UUID
     host_id: UUID
-    graph_uid: Optional[UUID]
-    prediction_id: Optional[UUID]
+    graph_uid: UUID | None
+    prediction_id: UUID | None
     severity: str
     status: str
     created_at: datetime
@@ -21,8 +21,8 @@ class AlertOut(BaseModel):
 
 class AlertStatusUpdate(BaseModel):
     status: str = Field(..., pattern="^(open|ack|closed|false_positive)$")
-    analyst: Optional[str] = None
-    notes: Optional[str] = None
+    analyst: str | None = None
+    notes: str | None = None
 
 
 class PredictionOut(BaseModel):
@@ -58,7 +58,7 @@ class AttackGraphOut(BaseModel):
     host_id: UUID
     nodes: list[GraphNode]
     edges: list[GraphEdge]
-    risk_score: Optional[float]
+    risk_score: float | None
 
 
 class ReplayRequest(BaseModel):
@@ -69,7 +69,7 @@ class ReplayRequest(BaseModel):
 
 
 class ChatMessageIn(BaseModel):
-    investigation_id: Optional[UUID] = None
+    investigation_id: UUID | None = None
     message: str
 
 
@@ -77,5 +77,5 @@ class ChatMessageOut(BaseModel):
     message_id: UUID
     role: str
     content: str
-    retrieved_context: Optional[list[dict[str, Any]]] = None
+    retrieved_context: list[dict[str, Any]] | None = None
     created_at: datetime

@@ -1,8 +1,7 @@
-from fastapi import APIRouter, Depends
-
 from app.core.security import require_role
 from app.schemas.schemas import ChatMessageIn, ChatMessageOut
 from app.services.copilot_service import CopilotService
+from fastapi import APIRouter, Depends
 
 router = APIRouter()
 

@@ -19,12 +19,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.password import hash_password
 from app.db.session import AsyncSessionLocal
 from app.models.orm import Alert, AttackGraph, Host, Prediction, User
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # The same synthetic attack graph used in demo_full_pipeline.py, so the
 # seeded alert corresponds to a real, already-verified risk-scored graph

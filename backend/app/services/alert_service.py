@@ -1,12 +1,11 @@
 from uuid import UUID
 
-from fastapi import Depends
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.db.session import get_session
 from app.models.orm import Alert, Investigation
 from app.schemas.schemas import AlertStatusUpdate
+from fastapi import Depends
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class AlertService:

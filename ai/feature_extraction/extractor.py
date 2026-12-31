@@ -9,7 +9,6 @@ Run: python -m ai.feature_extraction.extractor
 from __future__ import annotations
 
 import json
-import math
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field

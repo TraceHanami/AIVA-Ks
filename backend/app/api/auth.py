@@ -2,16 +2,14 @@ import os
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.password import verify_password
 from app.db.session import get_session
 from app.models.orm import User
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from slowapi import Limiter
-from slowapi.util import get_remote_address
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter()
 

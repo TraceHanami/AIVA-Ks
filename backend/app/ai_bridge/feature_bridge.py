@@ -16,8 +16,8 @@ This module synthesizes the full 11-dimensional feature vector from:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Any
+from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -56,7 +56,7 @@ class FeatureVector:
     @classmethod
     def from_extractor_and_graph(
         cls,
-        extractor_features: Dict[str, Any],
+        extractor_features: dict[str, Any],
         graph,
         mitre_matches: list,
     ) -> "FeatureVector":
@@ -161,7 +161,7 @@ class FeatureVector:
         from ai.feature_extraction.extractor import FeatureExtractor
 
         extractor = FeatureExtractor()
-        extracted_features: Dict[str, Any] = {}
+        extracted_features: dict[str, Any] = {}
 
         for event in events:
             enriched = extractor.process_event(event)
@@ -175,7 +175,7 @@ class FeatureVector:
 def predict_intent(
     feature_vector: FeatureVector,
     model_path: str = "ai/intent_prediction/model_artifacts/baseline_gbt.joblib",
-) -> Optional[tuple]:
+) -> tuple | None:
     """
     Run intent prediction on a feature vector.
 

@@ -10,10 +10,9 @@ import uuid
 from datetime import datetime
 from uuid import UUID
 
+from app.db.session import get_session
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.db.session import get_session
 
 
 class ReplayService:

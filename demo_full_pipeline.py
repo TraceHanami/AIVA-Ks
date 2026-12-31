@@ -18,11 +18,16 @@ import sys
 # Ensure response-engine is in import path
 sys.path.insert(0, "response-engine")
 
-from ai.explainability.explainer import AttackNarrativeGenerator, EvidenceExtractor, TemplateNarrator
+from policy_engine import PolicyEngine
+
+from ai.explainability.explainer import (
+    AttackNarrativeGenerator,
+    EvidenceExtractor,
+    TemplateNarrator,
+)
 from ai.graph_engine.graph_builder import BehavioralGraph
 from ai.mitre_mapping.mapping_engine import MitreMapper
 from ai.threat_heatmap.heatmap_engine import ThreatHeatmapEngine
-from policy_engine import PolicyEngine
 from tests.test_pipeline import ATTACK_EVENTS, BENIGN_EVENTS, HOST
 
 

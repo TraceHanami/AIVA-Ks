@@ -1,40 +1,47 @@
-import asyncio
-from datetime import datetime, timezone
 import json
-import logging
 import os
 import socket
 import sys
 import uuid
+from datetime import datetime, timezone
+from typing import Any
 from uuid import uuid4
-from typing import Any, Optional
 
-from pydantic import BaseModel
-
+from app.api.alerts import router as alerts_router
+from app.api.auth import router as auth_router
+from app.api.chat import router as chat_router
+from app.api.graphs import router as graphs_router
+from app.api.predictions import router as predictions_router
+from app.api.replay import router as replay_router
 from app.core.config import settings
-from app.core.logging import info, error, debug, warning, get_logger
-
-from slowapi import Limiter
-from slowapi.util import get_remote_address
-from slowapi.middleware import SlowAPIMiddleware
-
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Depends
+from app.core.logging import app_logger
+from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from slowapi import Limiter
+from slowapi.middleware import SlowAPIMiddleware
+from slowapi.util import get_remote_address
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # Add paths for AI engine and response engine
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../response-engine")))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "ai_bridge")))
 
-from ai.explainability.explainer import AttackNarrativeGenerator, EvidenceExtractor, TemplateNarrator
-from ai.graph_engine.graph_builder import BehavioralGraph
-from ai.mitre_mapping.mapping_engine import MitreMapper
-from ai.threat_heatmap.heatmap_engine import ThreatHeatmapEngine
-from ai.intent_prediction.train_baseline import IntentPredictor
-from policy_engine import PolicyEngine
-from tests.test_pipeline import ATTACK_EVENTS, BENIGN_EVENTS, HOST
 from app.db.session import get_session
 from app.models.orm import Event, Host
+from policy_engine import PolicyEngine
+
+from ai.explainability.explainer import (
+    AttackNarrativeGenerator,
+    EvidenceExtractor,
+    TemplateNarrator,
+)
+from ai.graph_engine.graph_builder import BehavioralGraph
+from ai.intent_prediction.train_baseline import IntentPredictor
+from ai.mitre_mapping.mapping_engine import MitreMapper
+from ai.threat_heatmap.heatmap_engine import ThreatHeatmapEngine
+from tests.test_pipeline import ATTACK_EVENTS, BENIGN_EVENTS, HOST
 
 app_logger.info(
     "AIVA-KS API starting",
@@ -62,14 +69,6 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization"],
 )
 
-# Include API routers
-from app.api.alerts import router as alerts_router
-from app.api.auth import router as auth_router
-from app.api.chat import router as chat_router
-from app.api.graphs import router as graphs_router
-from app.api.predictions import router as predictions_router
-from app.api.replay import router as replay_router
-
 app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
 app.include_router(alerts_router, prefix="/api/alerts", tags=["alerts"])
 app.include_router(graphs_router, prefix="/api/graphs", tags=["graphs"])
@@ -81,15 +80,15 @@ app.include_router(replay_router, prefix="/api/replay", tags=["replay"])
 class EventIngest(BaseModel):
     event_type: str
     pid: int
-    ppid: Optional[int] = 1
+    ppid: int | None = 1
     comm: str
-    target_pid: Optional[int] = None
-    target_ip: Optional[str] = None
-    target_port: Optional[int] = None
-    target_path: Optional[str] = None
-    prot_flags: Optional[str] = None
-    anomaly_score: Optional[float] = 0.0
-    timestamp: Optional[str] = None
+    target_pid: int | None = None
+    target_ip: str | None = None
+    target_port: int | None = None
+    target_path: str | None = None
+    prot_flags: str | None = None
+    anomaly_score: float | None = 0.0
+    timestamp: str | None = None
 
 
 class ActionApproveRequest(BaseModel):
@@ -155,11 +154,11 @@ class SecurityEngineManager:
     def __init__(self):
         self.live_host_id = socket.gethostname()
         self.test_host_id = "test-host"
-        
+
         # Test attack state (initialized with simulated kill-chain)
         self.test_state = SecurityState(host_id=self.test_host_id)
         self.test_state.reset_to_demo()
-        
+
         # Live OS state (initialized cleanly, populated by live telemetry)
         self.live_state = SecurityState(host_id=self.live_host_id)
         self.live_state.events = []
@@ -175,7 +174,7 @@ manager = SecurityEngineManager()
 
 
 @app.get("/api/health")
-async def health(host: Optional[str] = "live"):
+async def health(host: str | None = "live"):
     st = manager.get_state(host)
     return {
         "status": "ok",
@@ -239,7 +238,6 @@ async def readiness_check():
 @app.get("/metrics")
 async def metrics():
     """Prometheus-style metrics endpoint."""
-    from datetime import datetime, timezone
 
     st = manager.get_state("live")
 
@@ -267,14 +265,14 @@ async def metrics():
 
 
 @app.post("/api/reset")
-async def reset_demo(host: Optional[str] = "test"):
+async def reset_demo(host: str | None = "test"):
     st = manager.get_state(host)
     st.reset_to_demo()
     return {"status": "reset_complete", "events_count": len(st.events)}
 
 
 @app.get("/api/dashboard/summary")
-async def get_dashboard_summary(host: Optional[str] = "live"):
+async def get_dashboard_summary(host: str | None = "live"):
     st = manager.get_state(host)
 
     # Compute MITRE matches if not already done
@@ -431,9 +429,11 @@ async def get_dashboard_summary(host: Optional[str] = "live"):
     }
 async def ingest_event(
     event: EventIngest,
-    host: Optional[str] = "live",
+    host: str | None = "live",
     session: AsyncSession = Depends(get_session),
 ):
+    from sqlalchemy import insert, select
+
     event_dict = event.model_dump(exclude_none=True)
     if "timestamp" not in event_dict or not event_dict["timestamp"]:
         event_dict["timestamp"] = datetime.now(timezone.utc).isoformat()
@@ -494,7 +494,7 @@ class ActionApproveRequest(BaseModel):
 
 
 @app.post("/api/actions/approve")
-async def approve_action(req: ActionApproveRequest, host: Optional[str] = "live"):
+async def approve_action(req: ActionApproveRequest, host: str | None = "live"):
     st = manager.get_state(host)
     for action in st.pending_actions:
         if action["action_id"] == req.action_id:
@@ -531,7 +531,7 @@ class CopilotQuestion(BaseModel):
 
 
 @app.post("/api/copilot/chat")
-async def copilot_chat(req: CopilotQuestion, host: Optional[str] = "live"):
+async def copilot_chat(req: CopilotQuestion, host: str | None = "live"):
     st = manager.get_state(host)
     user_msg = {
         "id": str(uuid.uuid4()),
@@ -585,7 +585,7 @@ async def copilot_chat(req: CopilotQuestion, host: Optional[str] = "live"):
 
 
 @app.get("/api/copilot/history")
-async def copilot_history(host: Optional[str] = "live"):
+async def copilot_history(host: str | None = "live"):
     st = manager.get_state(host)
     return {"history": st.chat_history}
 
@@ -633,9 +633,9 @@ async def live_graph_updates(websocket: WebSocket, host_id: str):
 
 async def _get_dashboard_summary(manager, host_id: str) -> dict:
     """Get dashboard summary for a host via the main app endpoint logic."""
-    from fastapi.testclient import TestClient
     from app.main import app as fastapi_app
-    
+    from fastapi.testclient import TestClient
+
     # Use the main FastAPI app to get the summary
     client = TestClient(fastapi_app)
     resp = client.get(f"/api/dashboard/summary?host={host_id}")
@@ -650,10 +650,10 @@ async def _compute_dashboard_summary_fallback(st, manager) -> dict:
     """Fallback dashboard summary computation."""
     from ai.explainability.explainer import EvidenceExtractor, TemplateNarrator
     from ai.graph_engine.graph_builder import AttackNarrativeGenerator
+    from ai.intent_prediction.train_baseline import IntentPredictor
     from ai.mitre_mapping.mapping_engine import MitreMapper
     from ai.threat_heatmap.heatmap_engine import ThreatHeatmapEngine
-    from ai.intent_prediction.train_baseline import IntentPredictor
-    
+
     if not st.mitre_matches and st.events:
         mapper = MitreMapper()
         st.mitre_matches = mapper.map_events(ATTACK_EVENTS, st.graph)
@@ -778,10 +778,9 @@ async def _inject_event_through_session(event: dict, host_id: str, manager) -> N
     """Inject an event through the database session and update in-memory state."""
     from datetime import datetime as dt
     from uuid import uuid4
-    from sqlalchemy import insert
-    from sqlalchemy.ext.asyncio import AsyncSession
-    from sqlalchemy.future import select as async_select
-    from app.models.orm import Host, Event
+
+    from app.models.orm import Event, Host
+    from sqlalchemy import insert, select
 
     event_dict = event.model_dump(exclude_none=True) if hasattr(event, 'model_dump') else event
 

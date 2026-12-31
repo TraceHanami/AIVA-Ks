@@ -1,9 +1,6 @@
-import asyncio
 import json
-from typing import Dict, Set
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from sqlalchemy.ext.asyncio import AsyncSession
 
 # Lazy imports to avoid circular dependencies
 _managers = None
@@ -104,19 +101,14 @@ async def live_graph_updates(websocket: WebSocket, host_id: str):
 
 async def _get_dashboard_summary(manager, host_id: str) -> dict:
     """Get dashboard summary for a host."""
-    from fastapi import FastAPI
-    from sqlalchemy import insert
-    from sqlalchemy.ext.asyncio import AsyncSession
-    from sqlalchemy.future import select as async_select
-    from uuid import UUID
-    from datetime import datetime as dt
+    from ai.mitre_mapping.mapping_engine import MitreMapper
+    from tests.test_pipeline import ATTACK_EVENTS
 
     st = manager.get_state(host_id)
 
     # Get MITRE matches if there are events
     matches = []
     if st.events:
-        from ai.mitre_mapping.mapping_engine import MitreMapper
         matches = MitreMapper().map_events(ATTACK_EVENTS, st.graph)
 
     bundle = _get_evidence_extractor().extract(st.graph, matches)
@@ -146,7 +138,6 @@ async def _get_dashboard_summary(manager, host_id: str) -> dict:
             "weight": round(float(data.get("weight", 1.0)), 2),
         })
 
-    from ai.mitre_mapping.mapping_engine import MitreMapper as _MitreMapper
     mitre_list = [
         {
             "technique_id": m.technique.technique_id,
@@ -199,11 +190,11 @@ async def _get_dashboard_summary(manager, host_id: str) -> dict:
 async def _inject_event_through_session(event: dict, host_id: str, manager) -> None:
     """Inject an event through the database session and update in-memory state."""
     from datetime import datetime as dt
-    from uuid import uuid4
-    from sqlalchemy import insert
-    from sqlalchemy.ext.asyncio import AsyncSession
-    from sqlalchemy.future import select as async_select
-    from app.models.orm import Host, Event
+    from uuid import UUID, uuid4
+
+    from app.db.session import get_session
+    from app.models.orm import Event, Host
+    from sqlalchemy import insert, select
 
     event_dict = event.model_dump(exclude_none=True) if hasattr(event, 'model_dump') else event
 

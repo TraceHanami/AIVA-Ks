@@ -21,12 +21,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "response-engine"))
 
 import pytest
+from policy_engine import ActionType, PolicyEngine, ResponseMode
 
+from ai.explainability.explainer import (
+    AttackNarrativeGenerator,
+    EvidenceExtractor,
+    TemplateNarrator,
+)
 from ai.graph_engine.graph_builder import BehavioralGraph
 from ai.mitre_mapping.mapping_engine import MitreMapper
-from ai.explainability.explainer import EvidenceExtractor, TemplateNarrator, AttackNarrativeGenerator
 from ai.threat_heatmap.heatmap_engine import ThreatHeatmapEngine
-from policy_engine import PolicyEngine, ActionType, ResponseMode
 
 HOST = "test-host"
 
@@ -161,7 +165,7 @@ def test_response_policy_never_auto_executes_destructive_actions(attack_graph):
 
 
 def test_response_executor_rejects_unapproved_destructive_action():
-    from policy_engine import ResponseExecutor, ResponseAction
+    from policy_engine import ResponseAction, ResponseExecutor
     action = ResponseAction(
         response_id="test-1", action_type=ActionType.ISOLATE_PROCESS,
         target={"pid": 1}, triggered_by="policy:test", mode=ResponseMode.RECOMMEND,
@@ -172,7 +176,7 @@ def test_response_executor_rejects_unapproved_destructive_action():
 
 
 def test_response_executor_allows_approved_action():
-    from policy_engine import ResponseExecutor, ResponseAction
+    from policy_engine import ResponseAction, ResponseExecutor
     action = ResponseAction(
         response_id="test-2", action_type=ActionType.ISOLATE_PROCESS,
         target={"pid": 1}, triggered_by="policy:test", mode=ResponseMode.RECOMMEND,

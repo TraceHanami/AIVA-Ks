@@ -13,11 +13,10 @@ import uuid
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import Depends
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.db.session import get_session
 from app.schemas.schemas import ChatMessageOut
+from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class CopilotService:
